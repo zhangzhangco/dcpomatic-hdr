@@ -38,7 +38,7 @@ HDR Master DCP (SMPTE, dcpverify 通过)
 
 **For Creators / 电影制作人**:
 Bridge the gap between SDR budget and HDR quality. You don't need expensive color grading suites or dedicated HDR monitors; our Neural Engine handles the luminance reconstruction for you.
-缩短 SDR 预算与 HDR 质量之间的差距。无需昂贵的调色软件或专业 HDR 监视器，内置的神经网络引擎将自动为您完成亮度重建。
+让 SDR 级的制作成本也能达到 HDR 质量。无需昂贵的调色软件或专业 HDR 监视器，内置的神经网络引擎将自动为您完成亮度重建。
 
 **For Engineers / 技术人员**:
 Zero-config deployment, native libdcp patches for DCI-compliant HDR MXF, and an optional GPU J2K encoder that removes the OpenJPEG single-tile CPU bottleneck.
@@ -60,7 +60,7 @@ Zero-config deployment, native libdcp patches for DCI-compliant HDR MXF, and an 
 - **Clean-room CUDA 实现** — 自研 EBCOT/MQ + 9/7 DWT + PCRD，不含 NVIDIA nvjpeg2k 反编译代码（MQ/上下文表源自 OpenJPEG BSD-2-Clause，见上游 NOTICE）。
 - **DCI 合规输出** — 2K/4K、CPRL、单层、ICT、32×32 码块、precinct 256(128)、guard bits 按 profile 自动、DCI DCSS §4.3.3 整帧+分量字节限额。
 - **可选 + 自动回退** — 编译开关 `--enable-crifstj2k`，运行开关 `LIBDCP_CRIFSTJ2K=1`；GPU 不可用/编码失败自动回退 OpenJPEG，无 GPU 机器行为不变。
-- **码率控制** — 默认固定量化步长 8（`LIBDCP_CRIFSTJ2K_STEP=N` 可调，体积优先推荐 12）；`LIBDCP_CRIFSTJ2K_PCRD=1` 切换 PCRD 字节预算模式；DCI 限额始终兜底。
+- **码率控制** — 默认固定量化步长 8（`LIBDCP_CRIFSTJ2K_STEP=N` 可调，体积优先推荐 12）；`LIBDCP_CRIFSTJ2K_PCRD=1` 切换 PCRD 目标码量模式；DCI 字节限额始终兜底。
 - **实测** — 2K 编码核 ~8–16 ms/帧；真实素材端到端 `dcpverify` **通过**；step12 序列总量比 OpenJPEG 小 ~22%、峰值仅高 ~4%。
 
 ### HDR Packaging / HDR 打包
@@ -133,5 +133,5 @@ dcpverify <DCP_DIRECTORY>
 
 **Author**: zhangxin
 **Model**: Neural HDR v4 (Opset 17)
-**GPU J2K**: crifstj2k @ `f6788b6`（DCI 预算修复 + 回归测试）
+**GPU J2K**: crifstj2k @ `f6788b6`（DCI 字节配额修复 + 回归测试）
 **Base Project**: [dcpomatic.com](https://dcpomatic.com/)

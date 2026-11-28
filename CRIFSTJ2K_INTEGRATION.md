@@ -23,7 +23,7 @@
 | 线程安全 | DCP-o-matic 多 CPU 编码线程都会进 `compress_j2k`；用全局 mutex 串行化 crifstj2k 调用 |
 | 上下文复用 | 按 (宽,高,分辨率数) 缓存持久 CUDA 上下文，跨帧复用 GPU 缓冲 |
 | 像素转换 | `OpenJPEGImage` 的 int32 平面（12-bit）→ crifstj2k 的 3×uint16 平面 |
-| 码率控制 | **默认固定量化步长**（`quality_mode=1`，step=8），DCI 字节限额兜底；`LIBDCP_CRIFSTJ2K_STEP=N` 调步长，`LIBDCP_CRIFSTJ2K_PCRD=1` 改用 PCRD 预算=`max_cs_size` |
+| 码率控制 | **默认固定量化步长**（`quality_mode=1`，step=8），DCI 字节限额兜底；`LIBDCP_CRIFSTJ2K_STEP=N` 调步长，`LIBDCP_CRIFSTJ2K_PCRD=1` 改用 PCRD 目标码量=`max_cs_size` |
 | COM 注释 | crifstj2k 不产 COM 段；在首个 SOT 前插入 `0xFF64` COM 携带 comment（asdcplib 要求非空）|
 
 ## 构建步骤
@@ -124,6 +124,6 @@ LIBDCP_CRIFSTJ2K=1 <dcpomatic / 你的编码程序>
 ## 上游库改动（crifstj2k）
 
 `src/crifstj2k.cu` 的 DCI 限额处理：开启 `dci_rate_limit=1` 时，原来直接用 DCI 整帧上限
-覆盖调用方预算；现改为 **取用户 PCRD 预算与 DCI 整帧上限的较小值**（预算为 0 时沿用 DCI 上限），
-分量限额保留。这样固定步长 / 低预算编码不会被抬到满 DCI 限额。已同步到 canonical 仓库
+覆盖调用方给定的目标码量；现改为 **取用户 PCRD 目标码量与 DCI 整帧限额的较小值**（目标码量为 0 时沿用 DCI 限额），
+分量限额保留。这样固定步长 / 低码量编码不会被抬到满 DCI 限额。已同步到 canonical 仓库
 `/home/zhangxin/cinema2k-gpu`（origin 同为 zhangzhangco/crifstj2k）。
