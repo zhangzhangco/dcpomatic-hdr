@@ -10,11 +10,21 @@ def export(pth_path, onnx_path):
     # But for export we usually want CPU to be safe
     model = build_model()
     
-    # Load weights manually to avoid 'cuda' dependency if on pure cpu machine
-    # Copied logic from infer_one.py but forced to map_location='cpu'
+    # Load weights manually to avoid 'cuda' dependency
     print(f"Loading checkpoint from: {pth_path}")
     ckpt = torch.load(pth_path, map_location="cpu")
-    state = ckpt.get("state_dict", ckpt) if isinstance(ckpt, dict) else ckpt
+    
+    # Logic to find the actual state dict
+    if isinstance(ckpt, dict):
+        if "model_state_dict" in ckpt:
+            state = ckpt["model_state_dict"]
+        elif "state_dict" in ckpt:
+            state = ckpt["state_dict"]
+        else:
+            state = ckpt
+    else:
+        state = ckpt
+
     new_state = {}
     for k, v in state.items():
         nk = k.replace("module.", "")
