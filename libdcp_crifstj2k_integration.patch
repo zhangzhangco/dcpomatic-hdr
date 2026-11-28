@@ -1,0 +1,258 @@
+diff --git a/src/j2k_transcode.cc b/src/j2k_transcode.cc
+index 664d18a3..7637d2fc 100644
+--- a/src/j2k_transcode.cc
++++ b/src/j2k_transcode.cc
+@@ -46,6 +46,13 @@
+ #include <openjpeg.h>
+ #include <cmath>
+ #include <iostream>
++#include <cstdlib>
++#include <mutex>
++#include <vector>
++
++#ifdef LIBDCP_HAVE_CRIFSTJ2K
++#include <crifstj2k.h>
++#endif
+ 
+ 
+ using std::min;
+@@ -238,20 +245,185 @@ seek_function (OPJ_OFF_T nb_bytes, void* data)
+ }
+ 
+ 
++#ifdef LIBDCP_HAVE_CRIFSTJ2K
++
++namespace {
++
++/* [ZHANGXIN] Optional GPU JPEG2000 encoder (crifstj2k, CUDA).
++ * Enabled at runtime with LIBDCP_CRIFSTJ2K=1; falls back to OpenJPEG on any
++ * failure so a missing GPU / driver never breaks encoding. One persistent
++ * CUDA context per geometry is reused across frames; a mutex serialises all
++ * crifstj2k calls because DCP-o-matic runs several CPU encoder threads that
++ * each reach compress_j2k(). */
++bool crifstj2k_enabled ()
++{
++	static bool const enabled = []() {
++		char const* e = getenv("LIBDCP_CRIFSTJ2K");
++		return e && std::string(e) == "1";
++	}();
++	return enabled;
++}
++
++std::mutex crifstj2k_mutex;
++
++struct CrifstContext
++{
++	uint32_t width = 0;
++	uint32_t height = 0;
++	uint32_t num_resolutions = 0;
++	crifstj2k_ctx_t* ctx = nullptr;
++};
++
++std::vector<CrifstContext> crifstj2k_contexts;
++
++crifstj2k_ctx_t* crifstj2k_context (uint32_t w, uint32_t h, uint32_t num_resolutions)
++{
++	for (auto& c: crifstj2k_contexts) {
++		if (c.width == w && c.height == h && c.num_resolutions == num_resolutions) {
++			return c.ctx;
++		}
++	}
++	CrifstContext c;
++	c.width = w;
++	c.height = h;
++	c.num_resolutions = num_resolutions;
++	c.ctx = crifstj2k_create(w, h, num_resolutions);
++	crifstj2k_contexts.push_back(c);
++	return c.ctx;
++}
++
++/* Insert a JPEG2000 COM (0xFF64) marker carrying `comment` just before the
++ * first SOT (0xFF90). asdcplib rejects frames whose comment is empty, and
++ * crifstj2k does not emit a COM segment itself. */
++void crifstj2k_insert_comment (std::vector<uint8_t>& cs, string const& comment)
++{
++	for (size_t i = 0; i + 1 < cs.size(); ++i) {
++		if (cs[i] == 0xFF && cs[i + 1] == 0x90) {
++			uint16_t const lcom = static_cast<uint16_t>(4 + comment.size());
++			std::vector<uint8_t> com;
++			com.push_back(0xFF);
++			com.push_back(0x64);
++			com.push_back(lcom >> 8);
++			com.push_back(lcom & 0xFF);
++			com.push_back(0x00); /* general use, ISO/IEC 8859-1 */
++			com.push_back(0x01);
++			com.insert(com.end(), comment.begin(), comment.end());
++			cs.insert(cs.begin() + i, com.begin(), com.end());
++			return;
++		}
++	}
++}
++
++/* Try to encode `xyz` on the GPU. Returns true and fills `out` on success;
++ * returns false (leaving `out` untouched) so the caller can fall back to
++ * OpenJPEG. Must be called with crifstj2k_mutex held. */
++bool crifstj2k_compress (shared_ptr<const OpenJPEGImage> xyz, int bandwidth, int frames_per_second, bool threed, bool fourk, string const& comment, ArrayData& out)
++{
++	auto const size = xyz->size();
++	uint32_t const w = size.width;
++	uint32_t const h = size.height;
++	uint32_t const num_resolutions = fourk ? 7 : 6;
++
++	auto* ctx = crifstj2k_context(w, h, num_resolutions);
++	if (!ctx) {
++		return false;
++	}
++
++	/* OpenJPEGImage stores 12-bit X'Y'Z' samples in signed int32 planes;
++	 * crifstj2k wants three unsigned uint16 planes. */
++	size_t const pixels = static_cast<size_t>(w) * h;
++	std::vector<uint16_t> planes(3 * pixels);
++	for (int c = 0; c < 3; ++c) {
++		int const* src = xyz->data(c);
++		uint16_t* dst = planes.data() + c * pixels;
++		for (size_t i = 0; i < pixels; ++i) {
++			dst[i] = static_cast<uint16_t>(src[i]);
++		}
++	}
++	uint16_t const* p[3] = { planes.data(), planes.data() + pixels, planes.data() + 2 * pixels };
++
++	crifstj2k_config_t cfg;
++	memset(&cfg, 0, sizeof(cfg));
++	cfg.width = w;
++	cfg.height = h;
++	cfg.num_resolutions = num_resolutions;
++	cfg.irreversible = 1;   /* 9/7 (DCI) */
++	cfg.mct = 1;            /* ICT */
++	cfg.precision = 12;
++	cfg.guards = fourk ? 2 : 1;
++	cfg.rsiz = -1;          /* auto DCI profile: 2K=3, 4K=4 */
++	cfg.fps = frames_per_second;
++
++	/* Rate control: default to a fixed quantization step (matches OpenJPEG's
++	 * fixed-quality behaviour and keeps sequence volume comparable), with the
++	 * DCI byte caps as a backstop. Override via env:
++	 *   LIBDCP_CRIFSTJ2K_STEP  = quantization step (default 8)
++	 *   LIBDCP_CRIFSTJ2K_PCRD=1 = use PCRD byte budget = max_cs_size instead */
++	long max_cs_size = (bandwidth / 8) / frames_per_second;
++	if (threed) {
++		max_cs_size /= 2;
++	}
++	cfg.dci_rate_limit = 1; /* enforce DCI DCSS 4.3.3 frame/component caps */
++	char const* pcrd_env = getenv("LIBDCP_CRIFSTJ2K_PCRD");
++	if (pcrd_env && std::string(pcrd_env) == "1") {
++		cfg.quality_mode = 0;   /* PCRD byte budget */
++		cfg.quality_value = static_cast<double>(max_cs_size);
++	} else {
++		char const* step_env = getenv("LIBDCP_CRIFSTJ2K_STEP");
++		double step = (step_env && *step_env) ? atof(step_env) : 8.0;
++		if (step < 1.0) {
++			step = 1.0;
++		}
++		cfg.quality_mode = 1;   /* fixed quantization step */
++		cfg.quality_value = step;
++	}
++
++	uint8_t* enc = nullptr;
++	size_t enc_len = 0;
++	if (crifstj2k_encode_ctx(ctx, &cfg, p, &enc, &enc_len) != 0 || !enc || enc_len == 0) {
++		if (enc) {
++			crifstj2k_free(enc);
++		}
++		return false;
++	}
++
++	std::vector<uint8_t> cs(enc, enc + enc_len);
++	crifstj2k_free(enc);
++	crifstj2k_insert_comment(cs, comment);
++	out = ArrayData(cs.data(), static_cast<int>(cs.size()));
++	return true;
++}
++
++}
++
++#endif // LIBDCP_HAVE_CRIFSTJ2K
++
++
+ ArrayData
+ dcp::compress_j2k (shared_ptr<const OpenJPEGImage> xyz, int bandwidth, int frames_per_second, bool threed, bool fourk, string comment)
+ {
++	if (comment.empty()) {
++		/* asdcplib complains with "Illegal data size" when reading frames encoded with an empty comment */
++		throw MiscError("compress_j2k comment can not be an empty string");
++	}
++
++#ifdef LIBDCP_HAVE_CRIFSTJ2K
++	if (crifstj2k_enabled()) {
++		std::lock_guard<std::mutex> lock(crifstj2k_mutex);
++		ArrayData gpu;
++		if (crifstj2k_compress(xyz, bandwidth, frames_per_second, threed, fourk, comment, gpu)) {
++			return gpu;
++		}
++		/* GPU path unavailable or failed: fall through to OpenJPEG. */
++	}
++#endif
++
+ 	/* get a J2K compressor handle */
+ 	auto encoder = opj_create_compress (OPJ_CODEC_J2K);
+ 	if (encoder == nullptr) {
+ 		throw MiscError ("could not create JPEG2000 encoder");
+ 	}
+ 
+-	if (comment.empty()) {
+-		/* asdcplib complains with "Illegal data size" when reading frames encoded with an empty comment */
+-		throw MiscError("compress_j2k comment can not be an empty string");
+-	}
+-
+ 	opj_set_error_handler (encoder, compress_error_callback, 0);
+ 
+ 	/* Set encoding parameters to default values */
+diff --git a/src/wscript b/src/wscript
+index 9b59b602..8ccf72d5 100644
+--- a/src/wscript
++++ b/src/wscript
+@@ -267,6 +267,9 @@ def build(bld):
+  
+     uselib = 'BOOST_FILESYSTEM BOOST_SIGNALS2 BOOST_DATETIME OPENSSL SIGC++ LIBXML++ OPENJPEG CXML XMLSEC1 ASDCPLIB_DCPOMATIC XERCES AVCODEC AVUTIL FMT FAST_FLOAT HARU'
+ 
++    if bld.env.LIBDCP_HAVE_CRIFSTJ2K:
++        uselib += ' CRIFSTJ2K'
++
+     if bld.env.LIBDCP_HAVE_HARU:
+         source += "pdf_formatter.cc "
+         headers += "pdf_formatter.h "
+diff --git a/wscript b/wscript
+index 5d7a5aa8..74430fa0 100644
+--- a/wscript
++++ b/wscript
+@@ -69,6 +69,8 @@ def options(opt):
+     opt.add_option('--enable-openmp', action='store_true', default=False, help='enable use of OpenMP')
+     opt.add_option('--openmp', default='gomp', help='specify OpenMP Library to use: omp, gomp (default), iomp')
+     opt.add_option('--c++17', action='store_true', default=False, help='build with C++17 and libxml++-4.0')
++    opt.add_option('--enable-crifstj2k', action='store_true', default=False, help='enable optional GPU JPEG2000 encoder (crifstj2k, CUDA); runtime toggle LIBDCP_CRIFSTJ2K=1')
++    opt.add_option('--crifstj2k-path', default='', help='path to crifstj2k checkout containing include/ and libcrifstj2k.so')
+ 
+ def configure(conf):
+     conf.load('compiler_cxx')
+@@ -179,6 +181,21 @@ def configure(conf):
+         # We don't have our patched version so we need 2.5.0 to get the GUARD_BITS option
+         conf.check_cfg(package='libopenjp2', args='libopenjp2 >= 2.5.0 --cflags --libs', uselib_store='OPENJPEG', mandatory=True, msg='Checking for libopenjp2 >= 2.5.0')
+ 
++    # [ZHANGXIN] Optional GPU JPEG2000 encoder (crifstj2k). Compiled in only when
++    # requested; activated at runtime with LIBDCP_CRIFSTJ2K=1, else OpenJPEG is used.
++    if conf.options.enable_crifstj2k:
++        import os
++        crifst_path = conf.options.crifstj2k_path
++        if not crifst_path:
++            crifst_path = os.path.join(conf.path.abspath(), '..', 'crifstj2k')
++        crifst_path = os.path.abspath(crifst_path)
++        conf.env.INCLUDES_CRIFSTJ2K = [os.path.join(crifst_path, 'include')]
++        conf.env.LIBPATH_CRIFSTJ2K = [crifst_path]
++        conf.env.RPATH_CRIFSTJ2K = [crifst_path]
++        conf.env.LIB_CRIFSTJ2K = ['crifstj2k']
++        conf.define('LIBDCP_HAVE_CRIFSTJ2K', 1)
++        conf.env.LIBDCP_HAVE_CRIFSTJ2K = 1
++
+     if conf.options.static:
+         conf.env.STLIB_OPENJPEG = ['openjp2']
+         conf.check_cfg(package='libasdcp-dcpomatic', args='libasdcp-dcpomatic >= 0.1.3 --cflags', uselib_store='ASDCPLIB_DCPOMATIC', mandatory=True)
