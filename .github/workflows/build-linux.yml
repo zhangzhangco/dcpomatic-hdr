@@ -193,7 +193,7 @@ jobs:
         
         # Copy locale (translations) and resources
         cp -r dcpomatic/build/package/usr/local/share/locale artifacts/linux/share/
-        cp -r dcpomatic/build/package/usr/local/share/dcpomatic2 artifacts/linux/share/
+        cp -r dcpomatic/build/package/usr/local/share/dcpomatic2 /usr/local/share/libdcp artifacts/linux/share/
         
         # Copy executables to bin/ for standard layout
         mkdir -p artifacts/linux/bin

@@ -79,7 +79,9 @@ Zero-config deployment, native libdcp patches for DCI-compliant HDR MXF, and an 
 
 在 Linux x86-64 版打开 **编辑 → 首选项 → 常规 → JPEG 2000 编码器**，选择 **cinemaj2k（NVIDIA CUDA）** 或 **cinemaj2k（摩尔线程 MUSA）**。该设置应用于本机重新编码的帧。
 
-驱动、发行包与编译方式见 [GPU 编码集成](CRIFSTJ2K_INTEGRATION.md)。
+Linux x86-64 发行包附带两套编码库。CUDA 需要兼容的 NVIDIA 驱动，MUSA 需要摩尔线程驱动和 MUSA Toolkit 运行库。CLI 使用 `--j2k-encoder openjpeg|cuda|musa`。详见 [GitHub Releases](https://github.com/zhangzhangco/dcpomatic-hdr/releases/tag/latest) 和 [GPU 编码集成](CRIFSTJ2K_INTEGRATION.md)。
+
+RTX A6000 已验证 2K 和 4K 码流可由 OpenJPEG 解码，2K 测试 DCP 通过 `dcpverify`。MUSA 已完成构建和无驱动回退测试，MTT S4000 实机编码待验证。
 
 ### 3. Make HDR DCP / 制作 HDR DCP
 
