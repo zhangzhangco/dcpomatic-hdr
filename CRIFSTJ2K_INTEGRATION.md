@@ -1,15 +1,15 @@
-# crifstj2k GPU JPEG2000 编码集成
+# cinemaj2k GPU JPEG2000 编码集成
 
-把自研 GPU JPEG2000 编码库 **[crifstj2k](https://github.com/zhangzhangco/crifstj2k)**（CUDA）
+把自研 GPU JPEG2000 编码库 **[cinemaj2k](https://github.com/zhangzhangco/cinemaj2k)**（CUDA）
 接入 DCP-o-matic 的 J2K 编码路径，作为 OpenJPEG CPU 编码的可选加速后端。
 
 > **上游锁定修订**：`f6788b69d48670dbe992e24ba2022b18e15e9427`
 > （`fix(rate): honour caller PCRD budget below DCI cap; keep component limits`）。
-> `deps/crifstj2k` 已 checkout 到此修订；构建步骤中的 clone 后应 `git checkout f6788b6`。
+> `deps/cinemaj2k` 已 checkout 到此修订；构建步骤中的 clone 后应 `git checkout f6788b6`。
 
 - 神经网络 HDR 流水线输出绝对亮度 X'Y'Z' → PQ → **J2K 压缩** 这一步，
   原来走 libdcp 内的 OpenJPEG（CPU，单 tile 无法多线程，是 DCP 打包慢的根因）。
-- 本集成在 `dcp::compress_j2k()` 内增加 GPU 分支：命中则用 crifstj2k 编码，
+- 本集成在 `dcp::compress_j2k()` 内增加 GPU 分支：命中则用 cinemaj2k 编码，
   否则**自动回退 OpenJPEG**，不影响无 GPU / 无驱动的机器。
 
 ## 设计要点
@@ -17,49 +17,49 @@
 | 项 | 说明 |
 |---|---|
 | 接入点 | `deps/libdcp/src/j2k_transcode.cc` 的 `dcp::compress_j2k()` |
-| 编译开关 | libdcp `./waf configure --enable-crifstj2k`（定义 `LIBDCP_HAVE_CRIFSTJ2K`）|
-| 运行开关 | 环境变量 `LIBDCP_CRIFSTJ2K=1` 启用；未设置或非 1 时走 OpenJPEG |
+| 编译开关 | libdcp `./waf configure --enable-cinemaj2k`（定义 `LIBDCP_HAVE_cinemaJ2K`）|
+| 运行开关 | 环境变量 `LIBDCP_cinemaJ2K=1` 启用；未设置或非 1 时走 OpenJPEG |
 | 失败回退 | GPU 创建/编码失败、码流为空 → 返回 false，调用方继续用 OpenJPEG |
-| 线程安全 | DCP-o-matic 多 CPU 编码线程都会进 `compress_j2k`；用全局 mutex 串行化 crifstj2k 调用 |
+| 线程安全 | DCP-o-matic 多 CPU 编码线程都会进 `compress_j2k`；用全局 mutex 串行化 cinemaj2k 调用 |
 | 上下文复用 | 按 (宽,高,分辨率数) 缓存持久 CUDA 上下文，跨帧复用 GPU 缓冲 |
-| 像素转换 | `OpenJPEGImage` 的 int32 平面（12-bit）→ crifstj2k 的 3×uint16 平面 |
-| 码率控制 | **默认固定量化步长**（`quality_mode=1`，step=8），DCI 字节限额兜底；`LIBDCP_CRIFSTJ2K_STEP=N` 调步长，`LIBDCP_CRIFSTJ2K_PCRD=1` 改用 PCRD 目标码量=`max_cs_size` |
-| COM 注释 | crifstj2k 不产 COM 段；在首个 SOT 前插入 `0xFF64` COM 携带 comment（asdcplib 要求非空）|
+| 像素转换 | `OpenJPEGImage` 的 int32 平面（12-bit）→ cinemaj2k 的 3×uint16 平面 |
+| 码率控制 | **默认固定量化步长**（`quality_mode=1`，step=8），DCI 字节限额兜底；`LIBDCP_cinemaJ2K_STEP=N` 调步长，`LIBDCP_cinemaJ2K_PCRD=1` 改用 PCRD 目标码量=`max_cs_size` |
+| COM 注释 | cinemaj2k 不产 COM 段；在首个 SOT 前插入 `0xFF64` COM 携带 comment（asdcplib 要求非空）|
 
 ## 构建步骤
 
 ```sh
-# 1. 拉取并编译 crifstj2k（本机 RTX A6000 = sm_86, CUDA 12.2）
-git clone https://github.com/zhangzhangco/crifstj2k.git deps/crifstj2k
-cd deps/crifstj2k
+# 1. 拉取并编译 cinemaj2k（本机 RTX A6000 = sm_86, CUDA 12.2）
+git clone https://github.com/zhangzhangco/cinemaj2k.git deps/cinemaj2k
+cd deps/cinemaj2k
 git checkout f6788b69d48670dbe992e24ba2022b18e15e9427   # 锁定上游修订
-make CUDA=/usr/local/cuda-12.2 ARCH=sm_86        # -> libcrifstj2k.so
+make CUDA=/usr/local/cuda-12.2 ARCH=sm_86        # -> libcinemaj2k.so
 cd ../..
 
 # 2. 应用 libdcp 集成补丁（deps/ 被 gitignore，补丁随主仓库入库）
 cd deps/libdcp
-git apply ../../libdcp_crifstj2k_integration.patch
+git apply ../../libdcp_cinemaj2k_integration.patch
 
 # 3. 重新配置 + 编译 + 安装 libdcp 到 local_target
 export PKG_CONFIG_PATH=$PWD/../../local_target/lib/pkgconfig:$PKG_CONFIG_PATH
 ./waf configure --prefix=$(cd ../.. && pwd)/local_target --enable-debug \
-    --enable-crifstj2k --crifstj2k-path=$(cd ../crifstj2k && pwd)
+    --enable-cinemaj2k --cinemaj2k-path=$(cd ../cinemaj2k && pwd)
 ./waf build -j40
 ./waf install
 cd ../..
 
 # 4. 把 .so 部署到 local_target/lib（与 libdcp 同目录），并设自包含 RUNPATH
-cp deps/crifstj2k/libcrifstj2k.so local_target/lib/
+cp deps/cinemaj2k/libcinemaj2k.so local_target/lib/
 patchelf --set-rpath '$ORIGIN:/usr/local/cuda-12.2/lib64:/usr/local/cuda/lib64' \
-    local_target/lib/libcrifstj2k.so
-patchelf --set-rpath '$ORIGIN:'"$PWD"'/deps/crifstj2k' local_target/lib/libdcp-1.0.so
+    local_target/lib/libcinemaj2k.so
+patchelf --set-rpath '$ORIGIN:'"$PWD"'/deps/cinemaj2k' local_target/lib/libdcp-1.0.so
 
 # 5. 重新编译 DCP-o-matic 主程序（链接已更新的 libdcp）
 export PKG_CONFIG_PATH=$PWD/local_target/lib/pkgconfig:$PKG_CONFIG_PATH
 ./waf build -j40
 ```
 
-> `$ORIGIN` 让 libdcp 在自身目录找到 `libcrifstj2k.so`，后者再经 RUNPATH 找到
+> `$ORIGIN` 让 libdcp 在自身目录找到 `libcinemaj2k.so`，后者再经 RUNPATH 找到
 > CUDA 运行库；**无需设置 `LD_LIBRARY_PATH` 即可加载 GPU 编码链**。
 > 开发态运行主程序仍需 `LD_LIBRARY_PATH` 含 `build/src/lib:build/src/wx:local_target/lib`
 > （这是 DCP-o-matic 未安装时的常规要求，与本集成无关）。
@@ -67,11 +67,11 @@ export PKG_CONFIG_PATH=$PWD/local_target/lib/pkgconfig:$PKG_CONFIG_PATH
 ## 运行
 
 ```sh
-export LD_LIBRARY_PATH=$PWD/local_target/lib:$PWD/deps/crifstj2k:/usr/local/cuda-12.2/lib64:$LD_LIBRARY_PATH
-LIBDCP_CRIFSTJ2K=1 <dcpomatic / 你的编码程序>
+export LD_LIBRARY_PATH=$PWD/local_target/lib:$PWD/deps/cinemaj2k:/usr/local/cuda-12.2/lib64:$LD_LIBRARY_PATH
+LIBDCP_cinemaJ2K=1 <dcpomatic / 你的编码程序>
 ```
 
-不设 `LIBDCP_CRIFSTJ2K=1` 时行为与原版完全一致（纯 OpenJPEG）。
+不设 `LIBDCP_cinemaJ2K=1` 时行为与原版完全一致（纯 OpenJPEG）。
 
 ## 本机验证（2026-11-28，RTX A6000 / CUDA 12.2）
 
@@ -79,14 +79,14 @@ LIBDCP_CRIFSTJ2K=1 <dcpomatic / 你的编码程序>
 
 | 路径 | 每帧字节 | 每帧耗时 | 吞吐 |
 |---|---|---|---|
-| GPU（crifstj2k）| 6746 B | ~69 ms* | ~14 fps* |
+| GPU（cinemaj2k）| 6746 B | ~69 ms* | ~14 fps* |
 | CPU（OpenJPEG，debug 构建）| 12478 B | ~210 ms | ~4.8 fps |
 
-\* 含每帧重建测试图 + int32→uint16 拷贝开销；crifstj2k 纯编码核约 8 ms（见库内 `C2K_TIME`）。
+\* 含每帧重建测试图 + int32→uint16 拷贝开销；cinemaj2k 纯编码核约 8 ms（见库内 `C2K_TIME`）。
 
 ### 端到端（真实 DCP：Stem_24f.mov → 1998×1080 2K SMPTE OV，24 帧）
 
-- `dcpomatic2_create` + `dcpomatic2_cli make-dcp`，`LIBDCP_CRIFSTJ2K=1` 走 GPU。
+- `dcpomatic2_create` + `dcpomatic2_cli make-dcp`，`LIBDCP_cinemaJ2K=1` 走 GPU。
 - **`dcpverify` 结果：DCP verified OK**（默认 step=8 无 warning；早期 PCRD 模式有码率接近上限 warning）。
 - GPU 纯编码核 ~16 ms/帧（`C2K_TIME`）。
 
@@ -115,15 +115,15 @@ LIBDCP_CRIFSTJ2K=1 <dcpomatic / 你的编码程序>
 
 ## 已知限制
 
-- 等码率画质仍略逊 nvJPEG2000（crifstj2k 默认量化分配未做合成范数加权，见其 README）。
+- 等码率画质仍略逊 nvJPEG2000（cinemaj2k 默认量化分配未做合成范数加权，见其 README）。
 - 4K 单上下文逐帧 ≤41.67 ms 尚未稳定证明；多上下文序列吞吐可达 24 fps。
 - 当前用全局 mutex 串行化 GPU 编码；如需多上下文并发可后续按线程分配独立 ctx。
 - 仅覆盖 `compress_j2k` 编码路径；解码仍走 OpenJPEG。
 - 固定步长的最优值随素材而变；step12 在本测试片段贴近 OpenJPEG 体积，其它素材需重扫。
 
-## 上游库改动（crifstj2k）
+## 上游库改动（cinemaj2k）
 
-`src/crifstj2k.cu` 的 DCI 限额处理：开启 `dci_rate_limit=1` 时，原来直接用 DCI 整帧上限
+`src/cinemaj2k.cu` 的 DCI 限额处理：开启 `dci_rate_limit=1` 时，原来直接用 DCI 整帧上限
 覆盖调用方给定的目标码量；现改为 **取用户 PCRD 目标码量与 DCI 整帧限额的较小值**（目标码量为 0 时沿用 DCI 限额），
 分量限额保留。这样固定步长 / 低码量编码不会被抬到满 DCI 限额。已同步到 canonical 仓库
-`/home/zhangxin/cinema2k-gpu`（origin 同为 zhangzhangco/crifstj2k）。
+`/home/zhangxin/cinema2k-gpu`（origin 同为 zhangzhangco/cinemaj2k）。
