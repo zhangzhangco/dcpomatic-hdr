@@ -1,8 +1,8 @@
 # DCP-o-matic HDR Neural Pipeline
 # 智能 HDR 电影打包系统
 
-A specialized fork of [DCP-o-matic](https://dcpomatic.com/) embedding a **Neural SDR-to-HDR Conversion Pipeline** and a **self-developed GPU JPEG2000 encoder** ([crifstj2k](https://github.com/zhangzhangco/crifstj2k)).
-本项目基于 [DCP-o-matic](https://dcpomatic.com/) 深度定制，嵌入了 **SDR-to-HDR 神经网络转换流水线** 与 **自研 GPU JPEG2000 编码库 crifstj2k**，覆盖从亮度重建到 DCI 合规打包的完整链路。
+A specialized fork of [DCP-o-matic](https://dcpomatic.com/) embedding a **Neural SDR-to-HDR Conversion Pipeline** and a **self-developed GPU JPEG2000 encoder** ([cinemaj2k](https://github.com/zhangzhangco/cinemaj2k)).
+本项目基于 [DCP-o-matic](https://dcpomatic.com/) 深度定制，嵌入了 **SDR-to-HDR 神经网络转换流水线** 与 **自研 GPU JPEG2000 编码库 cinemaj2k**，覆盖从亮度重建到 DCI 合规打包的完整链路。
 
 > **Goal**: Provide a low-cost, high-efficiency solution for creating DCI-compliant HDR Master DCPs.
 > **目标**：为影院级 HDR 母版制作提供低成本、高效率的智能化解决方案。
@@ -23,7 +23,7 @@ SDR 素材 (Rec.709)
    │
    ▼
 ③ JPEG2000 编码                                  deps/libdcp/src/j2k_transcode.cc
-   ├─ GPU: crifstj2k (CUDA, 自研 clean-room)     ← 新增，LIBDCP_CRIFSTJ2K=1 启用
+   ├─ GPU: cinemaj2k (CUDA, 自研 clean-room)     ← 新增，LIBDCP_cinemaJ2K=1 启用
    └─ CPU: OpenJPEG (默认 / 自动回退)
    │  DCI 码流: CPRL / 单层 / ICT / 9/7 / 32×32 / precinct 256(128)
    ▼
@@ -55,12 +55,12 @@ Zero-config deployment, native libdcp patches for DCI-compliant HDR MXF, and an 
 - **High Fidelity / 高保真** — 受限增益 + 暗部亮度掩膜 + **Hue Lock** 色相锁定，动态范围扩展时色彩零偏移（基于 ASC StEM2 SDR/HDR 映射结构论文先验）。
 - **Standard Compliance / 标准兼容** — 自动应用 **SMPTE ST 2084 (PQ)** 曲线，输出绝对亮度 XYZ。
 
-### GPU JPEG2000 Encoder / 自研 GPU J2K 编码（crifstj2k）
+### GPU JPEG2000 Encoder / 自研 GPU J2K 编码（cinemaj2k）
 
 - **Clean-room CUDA 实现** — 自研 EBCOT/MQ + 9/7 DWT + PCRD，不含 NVIDIA nvjpeg2k 反编译代码（MQ/上下文表源自 OpenJPEG BSD-2-Clause，见上游 NOTICE）。
 - **DCI 合规输出** — 2K/4K、CPRL、单层、ICT、32×32 码块、precinct 256(128)、guard bits 按 profile 自动、DCI DCSS §4.3.3 整帧+分量字节限额。
-- **可选 + 自动回退** — 编译开关 `--enable-crifstj2k`，运行开关 `LIBDCP_CRIFSTJ2K=1`；GPU 不可用/编码失败自动回退 OpenJPEG，无 GPU 机器行为不变。
-- **码率控制** — 默认固定量化步长 8（`LIBDCP_CRIFSTJ2K_STEP=N` 可调，体积优先推荐 12）；`LIBDCP_CRIFSTJ2K_PCRD=1` 切换 PCRD 目标码量模式；DCI 字节限额始终兜底。
+- **可选 + 自动回退** — 编译开关 `--enable-cinemaj2k`，运行开关 `LIBDCP_cinemaJ2K=1`；GPU 不可用/编码失败自动回退 OpenJPEG，无 GPU 机器行为不变。
+- **码率控制** — 默认固定量化步长 8（`LIBDCP_cinemaJ2K_STEP=N` 可调，体积优先推荐 12）；`LIBDCP_cinemaJ2K_PCRD=1` 切换 PCRD 目标码量模式；DCI 字节限额始终兜底。
 - **实测** — 2K 编码核 ~8–16 ms/帧；真实素材端到端 `dcpverify` **通过**；step12 序列总量比 OpenJPEG 小 ~22%、峰值仅高 ~4%。
 
 ### HDR Packaging / HDR 打包
@@ -81,11 +81,11 @@ Zero-config deployment, native libdcp patches for DCI-compliant HDR MXF, and an 
 ### 2. Enable GPU J2K Encoding / 开启 GPU J2K 编码（可选）
 
 ```bash
-export LIBDCP_CRIFSTJ2K=1            # 启用 GPU 编码；未设置则纯 OpenJPEG
-export LIBDCP_CRIFSTJ2K_STEP=12      # 可选：体积优先步长（默认 8 = 高画质）
+export LIBDCP_cinemaJ2K=1            # 启用 GPU 编码；未设置则纯 OpenJPEG
+export LIBDCP_cinemaJ2K_STEP=12      # 可选：体积优先步长（默认 8 = 高画质）
 ```
 
-构建与部署详见 **[CRIFSTJ2K_INTEGRATION.md](CRIFSTJ2K_INTEGRATION.md)**（上游锁定修订 `f6788b6`）。
+构建与部署详见 **[cinemaJ2K_INTEGRATION.md](cinemaJ2K_INTEGRATION.md)**（上游锁定修订 `f6788b6`）。
 
 ### 3. Make HDR DCP / 制作 HDR DCP
 
@@ -118,20 +118,20 @@ dcpverify <DCP_DIRECTORY>
 | `src/lib/neural_hdr.{h,cc}` | Neural HDR 引擎（ONNX 推理、增益/掩膜/Hue Lock、XYZ 输出）|
 | `src/lib/dcp_video.cc` | 帧编码入口（HDR 转换 → `dcp::compress_j2k`）|
 | `libdcp_hdr_integration.patch` | libdcp HDR 元数据补丁（MXF TransferCharacteristic + CPL EOTF）|
-| `libdcp_crifstj2k_integration.patch` | libdcp GPU J2K 编码补丁（`deps/` 不入库，补丁随仓库走）|
-| `CRIFSTJ2K_INTEGRATION.md` | GPU 编码器构建/运行/验证与步长扫描结论 |
+| `libdcp_cinemaj2k_integration.patch` | libdcp GPU J2K 编码补丁（`deps/` 不入库，补丁随仓库走）|
+| `cinemaJ2K_INTEGRATION.md` | GPU 编码器构建/运行/验证与步长扫描结论 |
 | `export_onnx.py` / `infer_one.py` | 模型 PyTorch→ONNX 导出 / 单帧推理调试 |
 | `neural_hdr.onnx(.data)` | 预训练模型（v4, Opset 17）|
-| `deps/`（gitignored）| libdcp（打补丁）、onnxruntime、crifstj2k（锁定 `f6788b6`）等本地依赖 |
+| `deps/`（gitignored）| libdcp（打补丁）、onnxruntime、cinemaj2k（锁定 `f6788b6`）等本地依赖 |
 
 ## 🔗 Related / 关联项目
 
-- **[crifstj2k](https://github.com/zhangzhangco/crifstj2k)** — 自研 GPU JPEG2000 编码库（本仓库 J2K 加速后端）
+- **[cinemaj2k](https://github.com/zhangzhangco/cinemaj2k)** — 自研 GPU JPEG2000 编码库（本仓库 J2K 加速后端）
 - **[DCP-o-matic](https://dcpomatic.com/)** — 上游开源 DCP 制作套件
 
 ---
 
 **Author**: zhangxin
 **Model**: Neural HDR v4 (Opset 17)
-**GPU J2K**: crifstj2k @ `f6788b6`（DCI 字节配额修复 + 回归测试）
+**GPU J2K**: cinemaj2k @ `f6788b6`（DCI 字节配额修复 + 回归测试）
 **Base Project**: [dcpomatic.com](https://dcpomatic.com/)
