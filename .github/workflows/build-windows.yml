@@ -15,7 +15,7 @@ on:
         default: 'false'
 
 env:
-  # libdcp commit where both HDR and crifstj2k patches apply cleanly
+  # libdcp commit where both HDR and CINEMAj2k patches apply cleanly
   LIBDCP_COMMIT: 360a935d7422c0fae0c85f32447e751f26fc37d5
   ONNXRUNTIME_VERSION: 1.19.2
 
