@@ -215,7 +215,7 @@ jobs:
         done
         mkdir -p artifacts/linux/share/licenses/cinemaj2k
         cp dcpomatic/platform/linux/cinemaj2k/{LICENSE,NOTICE,NVIDIA-CUDA-EULA.txt,OpenJPEG-LICENSE.txt} artifacts/linux/share/licenses/cinemaj2k/
-        cp dcpomatic/CRIFSTJ2K_INTEGRATION.md artifacts/linux/share/licenses/cinemaj2k/
+        cp dcpomatic/CINEMAJ2K_INTEGRATION.md artifacts/linux/share/licenses/cinemaj2k/
         
         # Copy dependency libraries
         cp /usr/local/lib/libdcp-1.0.so* artifacts/linux/lib/ || true
