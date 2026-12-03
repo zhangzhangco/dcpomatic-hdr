@@ -28,6 +28,7 @@ extern "C" {
 #include <libavfilter/buffersink.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/version.h>
+#include <cstdint>
 }
 
 class AudioBuffers;

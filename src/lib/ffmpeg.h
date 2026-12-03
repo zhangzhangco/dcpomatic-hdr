@@ -32,6 +32,7 @@ extern "C" {
 }
 LIBDCP_ENABLE_WARNINGS
 #include <boost/thread/mutex.hpp>
+#include <cstdint>
 
 
 struct AVFormatContext;

@@ -105,6 +105,10 @@ libdcp_resources_path ()
 	if (auto appdir = getenv("APPDIR")) {
 		return boost::filesystem::path(appdir) / "usr" / "share" / "libdcp";
 	}
+	auto bundled = directory_containing_executable().parent_path() / "share" / "libdcp";
+	if (dcp::filesystem::exists(bundled)) {
+		return bundled;
+	}
 	return dcp::filesystem::canonical(LINUX_SHARE_PREFIX) / "libdcp";
 }
 

@@ -22,6 +22,7 @@
 #include <nettle/md5.h>
 #include <boost/optional.hpp>
 #include <string>
+#include <cstdint>
 
 
 class Digester

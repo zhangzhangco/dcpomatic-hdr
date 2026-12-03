@@ -19,6 +19,7 @@
 */
 
 
+#include "cross.h"
 #include "i18n_setup.h"
 #include <fmt/format.h>
 #include <boost/filesystem.hpp>
@@ -31,6 +32,10 @@ using std::string;
 boost::filesystem::path
 dcpomatic::mo_path()
 {
+	auto bundled = directory_containing_executable().parent_path() / "share" / "locale";
+	if (boost::filesystem::exists(bundled)) {
+		return bundled;
+	}
 	return LINUX_LOCALE_PREFIX;
 }
 
@@ -38,9 +43,8 @@ dcpomatic::mo_path()
 void
 dcpomatic::setup_i18n(string forced_language)
 {
-	forced_language += ".UTF8";
-
 	if (!forced_language.empty()) {
+		forced_language += ".UTF8";
 		/* Override our environment forced_languageuage.  Note that the caller must not
 		   free the string passed into putenv().
 		*/

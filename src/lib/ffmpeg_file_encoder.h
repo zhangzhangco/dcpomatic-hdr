@@ -37,6 +37,7 @@ LIBDCP_DISABLE_WARNINGS
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <cstdint>
 }
 LIBDCP_ENABLE_WARNINGS
 

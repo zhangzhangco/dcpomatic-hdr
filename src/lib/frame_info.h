@@ -22,6 +22,7 @@
 #include "film.h"
 #include <dcp/frame_info.h>
 #include <memory>
+#include <cstdint>
 
 
 class J2KFrameInfo : public dcp::J2KFrameInfo

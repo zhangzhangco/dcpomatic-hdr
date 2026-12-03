@@ -200,10 +200,20 @@ FFmpegExaminer::FFmpegExaminer(shared_ptr<const FFmpegContent> c, shared_ptr<Job
 			}
 		}
 
-    // Prefer av_stream_get_side_data for broader FFmpeg compatibility
+    // FFmpeg >= 7 (libavformat 61) removed av_stream_get_side_data; use
+    // the codecpar coded_side_data array with av_packet_side_data_get.
     {
             int side_size = 0;
-            auto side = av_stream_get_side_data(stream, AV_PKT_DATA_DISPLAYMATRIX, &side_size);
+            uint8_t* side = nullptr;
+#if LIBAVFORMAT_VERSION_MAJOR >= 61
+            const AVPacketSideData* sd = av_packet_side_data_get(stream->codecpar->coded_side_data, stream->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+            if (sd) {
+                    side = sd->data;
+                    side_size = sd->size;
+            }
+#else
+            side = av_stream_get_side_data(stream, AV_PKT_DATA_DISPLAYMATRIX, &side_size);
+#endif
             if (side && !_rotation) {
                     _rotation = - av_display_rotation_get(reinterpret_cast<int32_t*>(side));
             }

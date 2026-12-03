@@ -59,6 +59,7 @@
 #include <inttypes.h>
 #include <string>
 #include <vector>
+#include <cstdint>
 
 
 namespace xmlpp {

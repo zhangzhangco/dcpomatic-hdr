@@ -5287,3 +5287,19 @@ msgstr "选择 ONNX 模型"
 #: src/wx/full_config_dialog.cc:1518
 msgid "Enable Hue Lock Strategy"
 msgstr "启用色相锁定策略"
+
+#: src/wx/full_config_dialog.cc
+msgid "JPEG 2000 encoder"
+msgstr "JPEG 2000 编码器"
+
+#: src/wx/full_config_dialog.cc
+msgid "OpenJPEG (CPU)"
+msgstr "OpenJPEG（CPU）"
+
+#: src/wx/full_config_dialog.cc
+msgid "cinemaj2k (NVIDIA CUDA)"
+msgstr "cinemaj2k（NVIDIA CUDA）"
+
+#: src/wx/full_config_dialog.cc
+msgid "cinemaj2k (Moore Threads MUSA)"
+msgstr "cinemaj2k（摩尔线程 MUSA）"

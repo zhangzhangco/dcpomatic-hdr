@@ -35,6 +35,7 @@ extern "C" {
 }
 #include <dcp/array_data.h>
 #include <dcp/colour_conversion.h>
+#include <cstdint>
 
 
 struct AVFrame;

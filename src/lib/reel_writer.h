@@ -35,6 +35,7 @@
 #include <dcp/j2k_picture_asset_writer.h>
 #include <dcp/mono_mpeg2_picture_frame.h>
 #include <dcp/mpeg2_picture_asset_writer.h>
+#include <cstdint>
 
 
 class AudioBuffers;

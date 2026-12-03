@@ -38,6 +38,7 @@
 #include <dcp/encrypted_kdm.h>
 #include <dcp/language_tag.h>
 #include <dcp/rating.h>
+#include <cstdint>
 
 
 class DCPContentProperty

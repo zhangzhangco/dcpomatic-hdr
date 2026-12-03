@@ -25,6 +25,7 @@
 #include <boost/optional.hpp>
 #include <boost/filesystem.hpp>
 #include <vector>
+#include <cstdint>
 
 
 class DCPContentType;

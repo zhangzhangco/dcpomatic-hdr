@@ -30,6 +30,9 @@
  */
 
 
+#ifdef DCPOMATIC_LINUX
+#include "cinemaj2k_encoder.h"
+#endif
 #include "config.h"
 #include "cross.h"
 #include "dcp_video.h"
@@ -249,7 +252,16 @@ DCPVideo::convert_to_xyz(uint16_t* dst) const
 ArrayData
 DCPVideo::encode_locally() const
 {
-	auto const comment = Config::instance()->dcp_j2k_comment();
+	auto const config = Config::instance();
+	auto comment = config->dcp_j2k_comment();
+	if (comment.empty()) {
+		comment = "libdcp";
+	}
+	auto const stereo = _frame->eyes() == Eyes::LEFT || _frame->eyes() == Eyes::RIGHT;
+	auto const fourk = _resolution == Resolution::FOUR_K;
+#ifdef DCPOMATIC_LINUX
+	auto const backend = config->j2k_encoder_backend();
+#endif
 
 	ArrayData enc = {};
 	/* This was empirically derived by a user: see #1902 */
@@ -260,14 +272,15 @@ DCPVideo::encode_locally() const
 	int noise_amount = 2;
 	int pixel_skip = 16;
 	while (true) {
-		enc = dcp::compress_j2k(
-			xyz,
-			_video_bit_rate,
-			_frames_per_second,
-			_frame->eyes() == Eyes::LEFT || _frame->eyes() == Eyes::RIGHT,
-			_resolution == Resolution::FOUR_K,
-			comment.empty() ? "libdcp" : comment
-		);
+#ifdef DCPOMATIC_LINUX
+		auto gpu = encode_cinemaj2k(backend, *xyz, _video_bit_rate, _frames_per_second, stereo, fourk, comment, minimum_size);
+		if (gpu) {
+			enc = std::move(*gpu);
+		} else
+#endif
+		{
+			enc = dcp::compress_j2k(xyz, _video_bit_rate, _frames_per_second, stereo, fourk, comment);
+		}
 
 		if (enc.size() >= minimum_size) {
 			LOG_DEBUG_ENCODE(N_("Frame {} encoded size was OK ({})"), _index, enc.size());
@@ -346,8 +359,8 @@ DCPVideo::encode_remotely(EncodeServerDescription serv, int timeout) const
 
 		/* Send XML metadata */
 		auto xml = doc.write_to_string("UTF-8");
-		socket->write(xml.bytes() + 1);
-		socket->write((uint8_t *) xml.c_str(), xml.bytes() + 1);
+		socket->write(xml.size() + 1);
+		socket->write((uint8_t *) xml.c_str(), xml.size() + 1);
 
 		/* Send binary data */
 		LOG_TIMING("start-remote-send thread={}", thread_id());

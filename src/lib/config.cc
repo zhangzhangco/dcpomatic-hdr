@@ -91,6 +91,7 @@ Config::Config()
 void
 Config::set_defaults()
 {
+	_j2k_encoder_backend = "openjpeg";
 	_master_encoding_threads = max(2U, boost::thread::hardware_concurrency());
 	_server_encoding_threads = max(2U, boost::thread::hardware_concurrency());
 	_server_port_base = 6192;
@@ -375,6 +376,8 @@ try
 	_dcp_company_name = f.optional_string_child("DCPCompanyName").get_value_or("");
 	_dcp_product_name = f.optional_string_child("DCPProductName").get_value_or("");
 	_dcp_product_version = f.optional_string_child("DCPProductVersion").get_value_or("");
+	auto const backend = f.optional_string_child("J2KEncoderBackend").get_value_or("openjpeg");
+	_j2k_encoder_backend = backend == "cuda" || backend == "musa" ? backend : "openjpeg";
 	_dcp_j2k_comment = f.optional_string_child("DCPJ2KComment").get_value_or("");
 
 	_default_still_length = f.optional_number_child<int>("DefaultStillLength").get_value_or(10);
@@ -806,6 +809,7 @@ Config::write_config() const
 	/* [XML] DCPProductVersion Product version to write into MXF files. */
 	cxml::add_text_child(root, "DCPProductVersion", _dcp_product_version);
 	/* [XML] DCPJ2KComment Comment to write into JPEG2000 data. */
+	cxml::add_text_child(root, "J2KEncoderBackend", _j2k_encoder_backend);
 	cxml::add_text_child(root, "DCPJ2KComment", _dcp_j2k_comment);
 	/* [XML] UploadAfterMakeDCP 1 to upload to a TMS after making a DCP, 0 for no upload. */
 	cxml::add_text_child(root, "UploadAfterMakeDCP", _upload_after_make_dcp ? "1" : "0");
@@ -1187,7 +1191,7 @@ Config::write_config() const
 		if (!f) {
 			throw FileError(_("Could not open file for writing"), tmp);
 		}
-		f.checked_write(s.c_str(), s.bytes());
+		f.checked_write(s.c_str(), s.size());
 		f.close();
 		dcp::filesystem::remove(target);
 		dcp::filesystem::rename(tmp, target);

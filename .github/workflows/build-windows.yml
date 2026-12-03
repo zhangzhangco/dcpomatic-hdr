@@ -15,251 +15,182 @@ on:
         default: 'false'
 
 env:
-  LIBDCP_VERSION: v1.10.45
-  LIBSUB_VERSION: v1.6.58
-  LIBCXML_VERSION: v0.17.7
-  ASDCPLIB_VERSION: carl-2.13.4-dcpomatic
+  # libdcp commit where both HDR and crifstj2k patches apply cleanly
+  LIBDCP_COMMIT: 360a935d7422c0fae0c85f32447e751f26fc37d5
   ONNXRUNTIME_VERSION: 1.19.2
 
 jobs:
   # ============================================================================
-  # Windows Build (MSYS2)
+  # Windows Build (MSYS2 UCRT64)
+  # MINGW64 environment is deprecated and its repo no longer carries
+  # wxwidgets3.2-msw / libxml++2.6 / xmlsec / rtaudio, so we use UCRT64.
+  # libxml++ 2.6 is gone from all MSYS2 repos; the whole XML stack uses
+  # libxml++-5.0 (header-compatible, std::string based) instead.
   # ============================================================================
   build-windows:
     name: Windows (64-bit)
     runs-on: windows-2022
+    permissions:
+      contents: write
     defaults:
       run:
         shell: msys2 {0}
-    
+
     steps:
     - name: Setup MSYS2
       uses: msys2/setup-msys2@v2
       with:
-        msystem: MINGW64
+        msystem: UCRT64
         update: true
         install: >-
-          mingw-w64-x86_64-toolchain
-          mingw-w64-x86_64-boost
-          mingw-w64-x86_64-wxwidgets3.2-msw
-          mingw-w64-x86_64-libxml++2.6
-          mingw-w64-x86_64-xmlsec
-          mingw-w64-x86_64-openssl
-          mingw-w64-x86_64-curl
-          mingw-w64-x86_64-libzip
-          mingw-w64-x86_64-libssh
-          mingw-w64-x86_64-pango
-          mingw-w64-x86_64-cairo
-          mingw-w64-x86_64-libsndfile
-          mingw-w64-x86_64-libsamplerate
-          mingw-w64-x86_64-icu
-          mingw-w64-x86_64-nettle
-          mingw-w64-x86_64-x264
-          mingw-w64-x86_64-sqlite3
-          mingw-w64-x86_64-xerces-c
-          mingw-w64-x86_64-libharu
-          mingw-w64-x86_64-fmt
-          mingw-w64-x86_64-cmake
-          mingw-w64-x86_64-ffmpeg
-          mingw-w64-x86_64-rtaudio
-          mingw-w64-x86_64-python
-          git patch python3 autoconf automake libtool pkg-config
+          mingw-w64-ucrt-x86_64-toolchain
+          mingw-w64-ucrt-x86_64-boost
+          mingw-w64-ucrt-x86_64-wxwidgets3.2-msw
+          mingw-w64-ucrt-x86_64-libxml++-5.0
+          mingw-w64-ucrt-x86_64-glibmm-2.68
+          mingw-w64-ucrt-x86_64-libsigc++-3.0
+          mingw-w64-ucrt-x86_64-cairomm-1.16
+          mingw-w64-ucrt-x86_64-pangomm-2.48
+          mingw-w64-ucrt-x86_64-xmlsec
+          mingw-w64-ucrt-x86_64-openssl
+          mingw-w64-ucrt-x86_64-curl
+          mingw-w64-ucrt-x86_64-libzip
+          mingw-w64-ucrt-x86_64-libssh
+          mingw-w64-ucrt-x86_64-pango
+          mingw-w64-ucrt-x86_64-cairo
+          mingw-w64-ucrt-x86_64-libsndfile
+          mingw-w64-ucrt-x86_64-libsamplerate
+          mingw-w64-ucrt-x86_64-icu
+          mingw-w64-ucrt-x86_64-nettle
+          mingw-w64-ucrt-x86_64-x264
+          mingw-w64-ucrt-x86_64-sqlite
+          mingw-w64-ucrt-x86_64-xerces-c
+          mingw-w64-ucrt-x86_64-libharu
+          mingw-w64-ucrt-x86_64-fmt
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-ffmpeg
+          mingw-w64-ucrt-x86_64-rtaudio
+          mingw-w64-ucrt-x86_64-openjpeg2
+          mingw-w64-ucrt-x86_64-libtiff
+          mingw-w64-ucrt-x86_64-libjpeg-turbo
+          mingw-w64-ucrt-x86_64-glew
+          mingw-w64-ucrt-x86_64-libpng
+          mingw-w64-ucrt-x86_64-fontconfig
+          mingw-w64-ucrt-x86_64-libxslt
+          mingw-w64-ucrt-x86_64-libltdl
+          mingw-w64-ucrt-x86_64-python
+          git patch python3 autoconf automake libtool pkg-config wget zstd unzip zip
 
     - name: Checkout DCP-o-matic
       uses: actions/checkout@v4
       with:
         path: dcpomatic
 
-    # ---- Create Boost symlinks (MinGW uses -mt suffix) ----
-    - name: Create Boost Library Symlinks (Windows)
+    # ---- Boost: UCRT64 ships -mt suffixed libs; recent Boost made
+    #      system and regex header-only (no compiled lib). Create plain-name
+    #      symlinks plus dummy archives so waf's -lboost_system / -lboost_regex
+    #      checks pass. ----
+    - name: Prepare Boost libraries (Windows)
       run: |
-        echo "Creating Boost symlinks..."
-        cd /mingw64/lib
+        cd /ucrt64/lib
         for f in libboost_*-mt.a; do
-          if [ -f "$f" ]; then
-            newname="${f/-mt.a/.a}"
-            ln -sf "$f" "$newname" 2>/dev/null || true
-          fi
+          [ -f "$f" ] && ln -sf "$f" "${f/-mt.a/.a}"
         done
         for f in libboost_*-mt.dll.a; do
-          if [ -f "$f" ]; then
-            newname="${f/-mt.dll.a/.dll.a}"
-            ln -sf "$f" "$newname" 2>/dev/null || true
+          [ -f "$f" ] && ln -sf "$f" "${f/-mt.dll.a/.dll.a}"
+        done
+        echo "int dsh_dummy_symbol;" > dummy.c
+        gcc -c dummy.c -o dummy.o
+        for lib in boost_system boost_regex; do
+          if [ ! -f "lib${lib}.a" ]; then
+            ar rc "lib${lib}.a" dummy.o
+            ranlib "lib${lib}.a"
+            cp "lib${lib}.a" "lib${lib}-mt.a"
           fi
         done
-        
-        # Boost System is header-only in recent versions, but waf checks for the library.
-        # Create a dummy library to satisfy the check.
-        if [ ! -f "libboost_system-mt.a" ]; then
-            echo "Creating dummy libboost_system-mt.a for header-only boost::system"
-            echo "" > dummy.c
-            gcc -c dummy.c -o dummy.o
-            ar rc libboost_system-mt.a dummy.o
-            ranlib libboost_system-mt.a
-            cp libboost_system-mt.a libboost_system.a
-        fi
-        
-        echo "Boost symlinks created:"
-        ls -la libboost_system* libboost_filesystem* libboost_regex* 2>/dev/null | head -20 || echo "Some libs not found"
+        rm -f dummy.c dummy.o
+        ls -la libboost_system* libboost_regex* libboost_filesystem* | head -12
 
     # ---- Build asdcplib ----
     - name: Build asdcplib (Windows)
       run: |
-        echo "Diagnostics:"
-        which g++
-        g++ --version
-        echo "int main() { return 0; }" > test.cpp
-        g++ test.cpp -o test.exe
-        ./test.exe && echo "Basic compilation works"
-        
         git clone --branch dcpomatic-2.13.0 https://github.com/cth103/asdcplib.git asdcplib
         cd asdcplib
-        sed -i "s/load('msvc')/load('g++')/g" wscript
-        sed -i 's/load("msvc")/load("g++")/g' wscript
-        sed -i "s/load('compiler_cxx')/load('g++')/g" wscript
-        sed -i "s/load('compiler_c')/load('gcc')/g" wscript
-        export CXXFLAGS="-DKM_WIN32 -Wno-deprecated-declarations"
-        export CXX=g++.exe
-        export CC=gcc.exe
-        export AR=ar.exe
-        python3 waf configure --prefix=/mingw64 || (cat build/config.log && exit 1)
+        # post-install hook calls /sbin/ldconfig which does not exist on MSYS2
+        sed -i "s|ctx.exec_command('/sbin/ldconfig')|pass|" wscript
+        # fix TARGET_LINUX computation (only TARGET_WINDOWS is set by --target-windows)
+        sed -i "s/not conf.env.TARGET_WINDOWS_64 and not conf.env.TARGET_WINDOWS_32 and not conf.env.TARGET_OSX/not conf.env.TARGET_WINDOWS and not conf.env.TARGET_OSX/" wscript
+        # waf resolves LIBDIR to bindir on win32; force pc into lib/pkgconfig
+        sed -i "s|install_path='\${LIBDIR}/pkgconfig'|install_path='\${PREFIX}/lib/pkgconfig'|g" wscript
+        export CXX=g++.exe CC=gcc.exe AR=ar.exe
+        export PKG_CONFIG_PATH=/ucrt64/lib/pkgconfig:$PKG_CONFIG_PATH
+        python3 waf configure --check-cxx-compiler=g++ --prefix=/ucrt64 --libdir=/ucrt64/lib --target-windows || (cat build/config.log && exit 1)
         python3 waf build
         python3 waf install
-        
-        echo "=== DIAGNOSTICS ASDCPLIB ==="
-        find /mingw64 -name "libasdcp*" 2>/dev/null || echo "No libasdcp files found"
-        ls -la /mingw64/lib/pkgconfig/ 2>/dev/null || echo "No pkgconfig dir"
-        
-        # Fallback: Create pkg-config file if it doesn't exist
-        if [ ! -f /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc ]; then
-          echo "Creating libasdcp-dcpomatic.pc manually..."
-          mkdir -p /mingw64/lib/pkgconfig
-          echo "prefix=/mingw64" > /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
-          echo "exec_prefix=\${prefix}" >> /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
-          echo "libdir=\${exec_prefix}/lib" >> /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
-          echo "includedir=\${prefix}/include/libasdcp-dcpomatic" >> /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
-          echo "" >> /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
-          echo "Name: libasdcp-dcpomatic" >> /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
-          echo "Description: AS-DCP File Access Library" >> /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
-          echo "Version: 2.13.0" >> /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
-          echo "Libs: -L\${libdir} -lasdcp-dcpomatic -lkumu-dcpomatic" >> /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
-          echo "Cflags: -I\${includedir}" >> /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
-          echo "Created libasdcp-dcpomatic.pc"
-        fi
-        
-        export PKG_CONFIG_PATH=/mingw64/lib/pkgconfig:$PKG_CONFIG_PATH
-        pkg-config --list-all | grep asdcp || echo "asdcp not in pkg-config"
-        cat /mingw64/lib/pkgconfig/libasdcp-dcpomatic.pc
+        pkg-config --list-all | grep asdcp
 
-    # ---- Build libcxml ----
+    # ---- Build libcxml (against libxml++-5.0 via --c++17) ----
     - name: Build libcxml (Windows)
       run: |
-        # Create symlinks for ALL Boost libraries (MinGW uses -mt suffix)
-        echo "Creating Boost symlinks..."
-        cd /mingw64/lib
-        for f in libboost_*-mt.a; do
-          if [ -f "$f" ]; then
-            newname="${f/-mt.a/.a}"
-            ln -sf "$f" "$newname" 2>/dev/null || true
-          fi
-        done
-        for f in libboost_*-mt.dll.a; do
-          if [ -f "$f" ]; then
-            newname="${f/-mt.dll.a/.dll.a}"
-            ln -sf "$f" "$newname" 2>/dev/null || true
-          fi
-        done
-        echo "Boost symlinks created:"
-        ls -la libboost_system* libboost_filesystem* libboost_unit_test* 2>/dev/null || echo "Some libs missing"
-        cd -
-        
         git clone https://github.com/cth103/libcxml.git libcxml
         cd libcxml
-        
-        # Patch wscript for MinGW
-        sed -i "s/load('msvc')/load('g++')/g" wscript
-        sed -i 's/load("msvc")/load("g++")/g' wscript
-        sed -i "s/load('compiler_cxx')/load('g++')/g" wscript
-        sed -i "s/load('compiler_c')/load('gcc')/g" wscript
-        
-        export PKG_CONFIG_PATH=/mingw64/lib/pkgconfig:$PKG_CONFIG_PATH
-        python3 waf configure --prefix=/mingw64 || (cat build/config.log && exit 1)
+        # upstream has no tags; force one so wscript version detection and
+        # dcpomatic's "libcxml >= 0.17.0" pkg-config check succeed
+        git tag -f v0.17.10
+        # native MSYS2 boost uses -mt suffix, not the MSVC cross -mt-x64
+        sed -i "s/'-mt-x32' if conf.options.target_windows_32 else '-mt-x64'/''/" wscript
+        sed -i "s|install_path='\${LIBDIR}/pkgconfig'|install_path='\${PREFIX}/lib/pkgconfig'|g" wscript
+        export CXX=g++.exe CC=gcc.exe AR=ar.exe
+        export PKG_CONFIG_PATH=/ucrt64/lib/pkgconfig:$PKG_CONFIG_PATH
+        python3 waf configure --check-cxx-compiler=g++ --prefix=/ucrt64 --libdir=/ucrt64/lib --c++17 --target-windows-64 --disable-tests || (cat build/config.log && exit 1)
         python3 waf build
         python3 waf install
-        
-        # Fallback: Create pkg-config file if it doesn't exist
-        if [ ! -f /mingw64/lib/pkgconfig/libcxml.pc ]; then
-          echo "Creating libcxml.pc manually..."
-          echo "prefix=/mingw64" > /mingw64/lib/pkgconfig/libcxml.pc
-          echo "exec_prefix=\${prefix}" >> /mingw64/lib/pkgconfig/libcxml.pc
-          echo "libdir=\${exec_prefix}/lib" >> /mingw64/lib/pkgconfig/libcxml.pc
-          echo "includedir=\${prefix}/include/libcxml" >> /mingw64/lib/pkgconfig/libcxml.pc
-          echo "" >> /mingw64/lib/pkgconfig/libcxml.pc
-          echo "Name: libcxml" >> /mingw64/lib/pkgconfig/libcxml.pc
-          echo "Description: Simple C++ wrapper for libxml++" >> /mingw64/lib/pkgconfig/libcxml.pc
-          echo "Version: 0.17.10" >> /mingw64/lib/pkgconfig/libcxml.pc
-          echo "Libs: -L\${libdir} -lcxml" >> /mingw64/lib/pkgconfig/libcxml.pc
-          echo "Cflags: -I\${includedir}" >> /mingw64/lib/pkgconfig/libcxml.pc
-          echo "Created libcxml.pc"
-        fi
+        cat /ucrt64/lib/pkgconfig/libcxml.pc
 
     # ---- Install fast_float ----
     - name: Install fast_float (Windows)
       run: |
-        git clone https://github.com/fastfloat/fast_float.git fast_float
-        cd fast_float
-        mkdir -p /mingw64/include/fast_float
-        cp -r include/fast_float/* /mingw64/include/fast_float/
+        git clone --depth 1 https://github.com/fastfloat/fast_float.git fast_float
+        mkdir -p /ucrt64/include/fast_float
+        cp -r fast_float/include/fast_float/* /ucrt64/include/fast_float/
 
     # ---- Build libdcp with HDR Patch ----
     - name: Build libdcp with HDR Patch (Windows)
       run: |
-        # Create empty libdl.a (dl doesn't exist on Windows but libdcp checks for it)
-        ar rcs /mingw64/lib/libdl.a
-        
         git clone https://github.com/cth103/libdcp.git libdcp
         cd libdcp
+        git checkout ${{ env.LIBDCP_COMMIT }}
         git tag -f v1.10.0
         patch -p1 < ../dcpomatic/libdcp_hdr_integration.patch
-        sed -i "s/load('msvc')/load('g++')/g" wscript
-        sed -i 's/load("msvc")/load("g++")/g' wscript
-        sed -i "s/load('compiler_cxx')/load('g++')/g" wscript
-        sed -i "s/load('compiler_c')/load('gcc')/g" wscript
-        export CXX=g++.exe
-        export CC=gcc.exe
-        export AR=ar.exe
-        # Note: We rely on MinGW symlinks for Boost libraries, so no need to force -mt suffix here
-        
-        # Patch libdcp source for MinGW compilation errors
-        echo "Patching libdcp source..."
-        sed -i 's/_file = fopen(path.c_str()/_file = fopen(path.string().c_str()/' src/file.cc
+        # OpenSSL 3+/4.x const-correctness & opaque ASN1_TIME: take upstream main's
+        # certificate.cc/h (only these two files differ for this fix) and add the
+        # two configure checks that select the right code paths.
+        git checkout origin/main -- src/certificate.cc src/certificate.h
+        python3 ../dcpomatic/.github/scripts/libdcp_openssl_checks.py .
+        # switch XML stack to libxml++-5.0 (2.6 no longer packaged) and C++17
+        sed -i "s/conf.env.XMLPP_API = '4.0'/conf.env.XMLPP_API = '5.0'/" wscript
+        # fix TARGET_LINUX computation (TARGET_WINDOWS is never set upstream)
+        sed -i "s/not conf.env.TARGET_WINDOWS and not conf.env.TARGET_OSX/not (conf.env.TARGET_WINDOWS_64 or conf.env.TARGET_WINDOWS_32) and not conf.env.TARGET_OSX/" wscript
+        # native MSYS2 boost: no -mt-x64 suffix
+        sed -i "s/boost_lib_suffix = '-mt-x64'/boost_lib_suffix = ''/g" wscript
+        sed -i "s/boost_lib_suffix = '-mt-x32'/boost_lib_suffix = ''/g" wscript
+        # xmlpp5 returns std::string (no .raw())
+        sed -i 's/get_name()\.raw()/get_name()/g; s/get_value()\.raw()/get_value()/g' src/text_asset.cc
+        # XercesDOMParser::parse needs char*, boost path::c_str() is wchar_t* on Windows
         sed -i 's/parser.parse(xml.c_str())/parser.parse(xml.string().c_str())/' src/verify.cc
-        # Fix WEXITSTATUS missing on Windows
-        sed -i '1i #ifdef _WIN32\n#ifndef WEXITSTATUS\n#define WEXITSTATUS(w) (w)\n#endif\n#endif' src/certificate_chain.cc
-        # Workaround for missing EDQUOT in MinGW
-        sed -i '1i #ifndef EDQUOT\n#define EDQUOT 122\n#endif' src/util.cc
-        
-        export PKG_CONFIG_PATH=/mingw64/lib/pkgconfig:$PKG_CONFIG_PATH
-        python3 waf configure --prefix=/mingw64 --disable-tests --disable-examples --disable-benchmarks --disable-dumpimage || (cat build/config.log && exit 1)
+        # upstream bug: pc.in substitution reads undefined XMLPP_ABI -> "libxml++-[]"
+        sed -i 's/bld.env.XMLPP_ABI/bld.env.XMLPP_API/' wscript
+        # /sbin/ldconfig does not exist on MSYS2
+        sed -i "s|ctx.exec_command('/sbin/ldconfig')|pass|" wscript
+        sed -i "s|install_path='\${LIBDIR}/pkgconfig'|install_path='\${PREFIX}/lib/pkgconfig'|g" wscript
+        # MSYS2 libharu ships no .pc file; generate one so libdcp detects it
+        # and installs pdf_formatter.h (needed by dcpomatic verify panel).
+        printf 'prefix=/ucrt64\nexec_prefix=${prefix}\nlibdir=${exec_prefix}/lib\nincludedir=${prefix}/include\nName: libharu\nDescription: PDF library\nVersion: 2.4.6\nLibs: -L${libdir} -lhpdf\nCflags: -I${includedir}\n' > /ucrt64/lib/pkgconfig/libharu.pc
+        export CXX=g++.exe CC=gcc.exe AR=ar.exe
+        export PKG_CONFIG_PATH=/ucrt64/lib/pkgconfig:$PKG_CONFIG_PATH
+        python3 waf configure --check-cxx-compiler=g++ --prefix=/ucrt64 --libdir=/ucrt64/lib --target-windows-64 --c++17 --disable-tests --disable-examples --disable-benchmarks --disable-dumpimage || (cat build/config.log && exit 1)
         python3 waf build
         python3 waf install
-        
-        # Fallback: Create pkg-config file for libdcp if needed
-        if [ ! -f /mingw64/lib/pkgconfig/libdcp-1.0.pc ]; then
-          echo "Creating libdcp-1.0.pc manually..."
-          mkdir -p /mingw64/lib/pkgconfig
-          echo "prefix=/mingw64" > /mingw64/lib/pkgconfig/libdcp-1.0.pc
-          echo "exec_prefix=\${prefix}" >> /mingw64/lib/pkgconfig/libdcp-1.0.pc
-          echo "libdir=\${exec_prefix}/lib" >> /mingw64/lib/pkgconfig/libdcp-1.0.pc
-          echo "includedir=\${prefix}/include/libdcp-1.0" >> /mingw64/lib/pkgconfig/libdcp-1.0.pc
-          echo "" >> /mingw64/lib/pkgconfig/libdcp-1.0.pc
-          echo "Name: libdcp" >> /mingw64/lib/pkgconfig/libdcp-1.0.pc
-          echo "Description: DCP-o-matic libdcp" >> /mingw64/lib/pkgconfig/libdcp-1.0.pc
-          echo "Version: 1.10.0" >> /mingw64/lib/pkgconfig/libdcp-1.0.pc
-          echo "Libs: -L\${libdir} -ldcp-1.0" >> /mingw64/lib/pkgconfig/libdcp-1.0.pc
-          echo "Cflags: -I\${includedir}" >> /mingw64/lib/pkgconfig/libdcp-1.0.pc
-          echo "Created libdcp-1.0.pc"
-        fi
 
     # ---- Build libsub ----
     - name: Build libsub (Windows)
@@ -267,107 +198,15 @@ jobs:
         git clone https://github.com/cth103/libsub.git libsub
         cd libsub
         git tag -f v1.6.58
-        sed -i "s/load('msvc')/load('g++')/g" wscript
-        sed -i 's/load("msvc")/load("g++")/g' wscript
-        sed -i "s/load('compiler_cxx')/load('g++')/g" wscript
-        sed -i "s/load('compiler_c')/load('gcc')/g" wscript
-        export CXX=g++.exe
-        export LIBPATH=/mingw64/lib
-        # Workaround: waf check fails because ld can't find libraries in absolute paths if passed via -l
-        # (matching -lboost_regex), and add it to search path.
-        
-        echo "Downgrading boost to 1.85.0 to ensure regex lib exists (latest might be broken)..."
-        # Remove current boost
-        pacman -R --noconfirm mingw-w64-x86_64-boost || true
-        # Install specific version cache or download
-        wget -q https://mirror.msys2.org/mingw/mingw64/mingw-w64-x86_64-boost-1.85.0-1-any.pkg.tar.zst
-        
-        # Manual extraction (since pacman installation seems to lose files or conflict)
-        echo "Manually extracting boost package..."
-        zstd -d mingw-w64-x86_64-boost-1.85.0-1-any.pkg.tar.zst
-        tar xf mingw-w64-x86_64-boost-1.85.0-1-any.pkg.tar
-        
-        # Pacman install for dependencies but ignore file conflicts if any (we extracted manually)
-        # pacman -U --noconfirm --overwrite '*' mingw-w64-x86_64-boost-1.85.0-1-any.pkg.tar.zst || true
-        # Actually, let's skip pacman install of this package to avoid 'missing files' logic if pacman cleans up.
-        # We rely on our extracted files being present in current dir structure, but we need to move them to /mingw64
-        
-        echo "Moving extracted files to /mingw64..."
-        # The package structure starts with mingw64/
-        cp -r mingw64/* /mingw64/
-        
-        mkdir -p local_lib
-        echo "Looking for boost_regex library in extracted package..."
-        
-        # Check if it exists in the extracted dir first
-        LOCAL_REGEX=$(find mingw64/lib -name "libboost_regex*-mt.a" | head -n 1)
-        if [ -z "$LOCAL_REGEX" ]; then
-             echo "ERROR: Regex lib not found even in extracted package!"
-             ls -R mingw64/lib | grep regex || echo "No regex files found in package"
-        else
-             echo "Found regex in package: $LOCAL_REGEX"
-             cp "$LOCAL_REGEX" local_lib/libboost_regex.a
-        fi
-        
-        # Also let Python look in system dir just in case
-        if [ ! -f local_lib/libboost_regex.a ]; then
-            echo "Looking for boost_regex library using Python (system dir)..."
-            REGEX_PATH=$(python3 -c "import glob; \
-            libs = glob.glob('/mingw64/lib/libboost_regex*-mt.a'); \
-            libs = [l for l in libs if '.dll.a' not in l]; \
-            print(libs[0] if libs else '')")
-            
-            if [ ! -z "$REGEX_PATH" ]; then
-                cp "$REGEX_PATH" local_lib/libboost_regex.a
-            fi
-        fi
-        
-        # If still not found, try dll.a from extracted dir
-        if [ ! -f local_lib/libboost_regex.a ]; then
-             LOCAL_REGEX_DLL=$(find mingw64/lib -name "libboost_regex*.dll.a" | head -n 1)
-             if [ ! -z "$LOCAL_REGEX_DLL" ]; then
-                  cp "$LOCAL_REGEX_DLL" local_lib/libboost_regex.dll.a
-             fi
-        fi
-        
-        LOCAL_LIB_PATH="$(pwd)/local_lib"
-        export LINKFLAGS="-L/mingw64/lib -L$LOCAL_LIB_PATH"
-
-        # Re-verify/create dummy boost_system
-        if [ ! -f /mingw64/lib/libboost_system.a ]; then
-            echo "Creating dummy libboost_system.a again..."
-            echo "" > dummy.c
-            gcc -c dummy.c -o dummy.o
-            ar rc /mingw64/lib/libboost_system.a dummy.o
-            ranlib /mingw64/lib/libboost_system.a
-        fi
-        
-        export PKG_CONFIG_PATH=/mingw64/lib/pkgconfig:$PKG_CONFIG_PATH
-        export CXXFLAGS="-DBOOST_SYSTEM_NO_DEPRECATED"
-        
-        python3 waf configure --prefix=/mingw64 || (cat build/config.log && exit 1)
-        
-        # For build, we still need the regex lib (waf might use -lboost_regex if check passed)
-        # Our LINKFLAGS already has -Llocal_lib, so it should find libboost_regex.a
+        sed -i "s/boost_lib_suffix = '-mt-x64'/boost_lib_suffix = ''/g" wscript
+        sed -i "s/boost_lib_suffix = '-mt-x32'/boost_lib_suffix = ''/g" wscript
+        sed -i "s|ctx.exec_command('/sbin/ldconfig')|pass|" wscript
+        sed -i "s|install_path='\${LIBDIR}/pkgconfig'|install_path='\${PREFIX}/lib/pkgconfig'|g" wscript
+        export CXX=g++.exe CC=gcc.exe AR=ar.exe
+        export PKG_CONFIG_PATH=/ucrt64/lib/pkgconfig:$PKG_CONFIG_PATH
+        python3 waf configure --check-cxx-compiler=g++ --prefix=/ucrt64 --libdir=/ucrt64/lib --target-windows-64 --disable-tests || (cat build/config.log && exit 1)
         python3 waf build
         python3 waf install
-        
-        # Fallback for libsub pc
-        if [ ! -f /mingw64/lib/pkgconfig/libsub-1.0.pc ]; then
-          echo "Creating libsub-1.0.pc manually..."
-          mkdir -p /mingw64/lib/pkgconfig
-          echo "prefix=/mingw64" > /mingw64/lib/pkgconfig/libsub-1.0.pc
-          echo "exec_prefix=\${prefix}" >> /mingw64/lib/pkgconfig/libsub-1.0.pc
-          echo "libdir=\${exec_prefix}/lib" >> /mingw64/lib/pkgconfig/libsub-1.0.pc
-          echo "includedir=\${prefix}/include/libsub-1.0" >> /mingw64/lib/pkgconfig/libsub-1.0.pc
-          echo "" >> /mingw64/lib/pkgconfig/libsub-1.0.pc
-          echo "Name: libsub" >> /mingw64/lib/pkgconfig/libsub-1.0.pc
-          echo "Description: DCP-o-matic libsub" >> /mingw64/lib/pkgconfig/libsub-1.0.pc
-          echo "Version: 1.6.58" >> /mingw64/lib/pkgconfig/libsub-1.0.pc
-          echo "Libs: -L\${libdir} -lsub-1.0" >> /mingw64/lib/pkgconfig/libsub-1.0.pc
-          echo "Cflags: -I\${includedir}" >> /mingw64/lib/pkgconfig/libsub-1.0.pc
-          echo "Created libsub-1.0.pc"
-        fi
 
     # ---- Build leqm-nrt ----
     - name: Build leqm-nrt (Windows)
@@ -376,60 +215,125 @@ jobs:
         cd leqm-nrt
         git checkout d75d0af984d9c14bfefca8f1bdbc215c3bf3a388
         cp ../dcpomatic/waf .
-        sed -i "s/load('msvc')/load('g++')/g" wscript
-        sed -i 's/load("msvc")/load("g++")/g' wscript
-        sed -i "s/load('compiler_cxx')/load('g++')/g" wscript
-        sed -i "s/load('compiler_c')/load('gcc')/g" wscript
-        export CXX=g++.exe
-        export CC=gcc.exe
-        export AR=ar.exe
-        export PKG_CONFIG_PATH=/mingw64/lib/pkgconfig:$PKG_CONFIG_PATH
-        python3 waf configure --prefix=/mingw64
+        # library target compiles sf_* calls (LEQM_NRT_WITH_LIBSNDFILE) but never
+        # linked sndfile; only the CLI did. Add the uselib to the library too.
+        sed -i "s|    obj.source = 'leqm_nrt.cc'|    obj.source = 'leqm_nrt.cc'\n    obj.uselib = 'SNDFILE'|" src/wscript
+        # API_VERSION is never defined; pc includedir would become "libdcp[]"
+        sed -i "s|'%s/include/libdcp%s' % (bld.env.PREFIX, bld.env.API_VERSION)|'%s/include' % bld.env.PREFIX|" wscript
+        sed -i "s|install_path='\${LIBDIR}/pkgconfig'|install_path='\${PREFIX}/lib/pkgconfig'|g" wscript
+        export CXX=g++.exe CC=gcc.exe AR=ar.exe
+        export PKG_CONFIG_PATH=/ucrt64/lib/pkgconfig:$PKG_CONFIG_PATH
+        python3 waf configure --check-cxx-compiler=g++ --prefix=/ucrt64 --libdir=/ucrt64/lib || (cat build/config.log && exit 1)
         python3 waf build
         python3 waf install
 
-    # ---- Setup ONNX Runtime ----
+    # ---- Setup ONNX Runtime (GitHub release assets are gone; use NuGet) ----
     - name: Setup ONNX Runtime (Windows)
       shell: pwsh
       run: |
-        Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime/releases/download/v${{ env.ONNXRUNTIME_VERSION }}/onnxruntime-win-x64-${{ env.ONNXRUNTIME_VERSION }}.zip" -OutFile "onnxruntime.zip"
-        Expand-Archive -Path onnxruntime.zip -DestinationPath .
-        Copy-Item -Path "onnxruntime-win-x64-${{ env.ONNXRUNTIME_VERSION }}\include\*" -Destination "C:\msys64\mingw64\include\" -Recurse -Force
-        Copy-Item -Path "onnxruntime-win-x64-${{ env.ONNXRUNTIME_VERSION }}\lib\*" -Destination "C:\msys64\mingw64\lib\" -Recurse -Force
-        New-Item -ItemType Directory -Force -Path "dcpomatic\deps\onnxruntime"
-        Copy-Item -Path "onnxruntime-win-x64-${{ env.ONNXRUNTIME_VERSION }}\include" -Destination "dcpomatic\deps\onnxruntime\" -Recurse
-        Copy-Item -Path "onnxruntime-win-x64-${{ env.ONNXRUNTIME_VERSION }}\lib" -Destination "dcpomatic\deps\onnxruntime\" -Recurse
+        $v = "${{ env.ONNXRUNTIME_VERSION }}"
+        Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$v" -OutFile "ort.nupkg"
+        Expand-Archive -Path ort.nupkg -DestinationPath ort-nuget -Force
+        New-Item -ItemType Directory -Force -Path "dcpomatic\deps\onnxruntime\include" | Out-Null
+        New-Item -ItemType Directory -Force -Path "dcpomatic\deps\onnxruntime\lib" | Out-Null
+        Copy-Item "ort-nuget\build\native\include\*" "dcpomatic\deps\onnxruntime\include\" -Recurse -Force
+        Copy-Item "ort-nuget\runtimes\win-x64\native\*" "dcpomatic\deps\onnxruntime\lib\" -Force
+        # MinGW ld links MSVC short import libs fine; provide the name waf expects
+        Copy-Item "dcpomatic\deps\onnxruntime\lib\onnxruntime.lib" "dcpomatic\deps\onnxruntime\lib\libonnxruntime.a" -Force
+
+    - name: Install ONNX Runtime into MSYS2 (Windows)
+      run: |
+        # /ucrt64 resolves to the actual setup-msys2 location (not C:\msys64)
+        cp dcpomatic/deps/onnxruntime/lib/onnxruntime.lib /ucrt64/lib/libonnxruntime.a
+        cp -r dcpomatic/deps/onnxruntime/include/* /ucrt64/include/
+        # onnxruntime_c_api.h defines ORT_API_CALL as _stdcall (MSVC spelling);
+        # MinGW g++ only accepts __stdcall. Fix the copied headers.
+        sed -i 's/#define ORT_API_CALL _stdcall/#define ORT_API_CALL __stdcall/' /ucrt64/include/onnxruntime_c_api.h
+        sed -i 's/#define ORT_API_CALL _stdcall/#define ORT_API_CALL __stdcall/' dcpomatic/deps/onnxruntime/include/onnxruntime_c_api.h
 
     # ---- Build DCP-o-matic ----
     - name: Configure and Build DCP-o-matic (Windows)
       run: |
         cd dcpomatic
-        sed -i "s/load('msvc')/load('g++')/g" wscript
-        sed -i 's/load("msvc")/load("g++")/g' wscript
-        sed -i "s/load('compiler_cxx')/load('g++')/g" wscript
-        sed -i "s/load('compiler_c')/load('gcc')/g" wscript
-        export CXX=g++.exe
-        export CC=gcc.exe
-        export AR=ar.exe
-        sed -i "s/lib='boost_system/lib='boost_system-mt/g" wscript
-        sed -i "s/lib='boost_filesystem/lib='boost_filesystem-mt/g" wscript
-        sed -i "s/lib='boost_date_time/lib='boost_date_time-mt/g" wscript
-        sed -i "s/lib='boost_thread/lib='boost_thread-mt/g" wscript
-        sed -i "s/lib='boost_regex/lib='boost_regex-mt/g" wscript
-        export PKG_CONFIG_PATH=/mingw64/lib/pkgconfig:$PKG_CONFIG_PATH
-        python3 waf configure --prefix=/mingw64 --disable-tests --enable-leqm-nrt
+        # XML stack: libxml++-5.0 instead of the unavailable 2.6/4.0
+        sed -i "s/conf.env.XMLPP_API = '4.0'/conf.env.XMLPP_API = '5.0'/" wscript
+        # native MSYS2 boost has -mt suffix, not MSVC cross -mt-x64
+        sed -i "s/boost_lib_suffix = '-mt-x32' if conf.options.target_windows_32 else '-mt-x64' if conf.options.target_windows_64 else ''/boost_lib_suffix = ''/" wscript
+        # wx 3.2 headers live in include/wx-3.2, rc template references wx-3.1
+        sed -i 's|wx-3.1/wx/msw/wx.rc|wx-3.2/wx/msw/wx.rc|' src/tools/wscript
+        # UCRT64 rtaudio.pc has no -pthread in Cflags/Libs; guard the removes
+        sed -i "s/conf.env.CFLAGS_RTAUDIO.remove('-pthread')/[conf.env.CFLAGS_RTAUDIO.remove(x) for x in ['-pthread'] if x in conf.env.CFLAGS_RTAUDIO]/" src/wx/wscript
+        sed -i "s/conf.env.LINKFLAGS_RTAUDIO.remove('-pthread')/[conf.env.LINKFLAGS_RTAUDIO.remove(x) for x in ['-pthread'] if x in conf.env.LINKFLAGS_RTAUDIO]/" src/wx/wscript
+        # MSYS2 ships no gl.pc/glu.pc; dcpomatic's configure requires them.
+        # The import libs (libopengl32.a/libglu32.a) come from mingw-w64-crt.
+        printf 'prefix=/ucrt64\nName: gl\nDescription: OpenGL\nVersion: 1.0\nLibs: -lopengl32\n' > /ucrt64/lib/pkgconfig/gl.pc
+        printf 'prefix=/ucrt64\nName: glu\nDescription: GLU\nVersion: 1.0\nRequires: gl\nLibs: -lglu32\n' > /ucrt64/lib/pkgconfig/glu.pc
+        export CXX=g++.exe CC=gcc.exe AR=ar.exe
+        export PKG_CONFIG_PATH=/ucrt64/lib/pkgconfig:$PKG_CONFIG_PATH
+        # waf's subprocess on win32 cannot exec the extensionless wx-config
+        # shell script (cmd.exe: "not recognized"). Prefix with sh so Popen
+        # launches sh.exe, which runs the script and returns its output.
+        python3 waf configure --check-cxx-compiler=g++ --prefix=/ucrt64 --libdir=/ucrt64/lib --target-windows-64 --c++17 --static-dcpomatic --disable-tests --wx-config="sh /ucrt64/bin/wx-config" || (cat build/config.log && exit 1)
         python3 waf build -j$(nproc)
 
     - name: Package Windows Build
-      shell: pwsh
+      shell: msys2 {0}
       run: |
-        New-Item -ItemType Directory -Force -Path artifacts\windows
-        Copy-Item dcpomatic\build\src\tools\*.exe artifacts\windows\
-        Copy-Item "onnxruntime-win-x64-${{ env.ONNXRUNTIME_VERSION }}\lib\*.dll" artifacts\windows\
-        Compress-Archive -Path artifacts\windows\* -DestinationPath artifacts\dcpomatic-neural-hdr-win-x64.zip
+        mkdir -p artifacts/windows
+        # Resolve DLL dependencies from the BUILD tree (exes there still see
+        # /ucrt64/bin via PATH); copying exes next to bundled DLLs first would
+        # make the Windows loader resolve deps from artifacts/ and break the
+        # ucrt64 path filter below.
+        export PATH="$PWD/dcpomatic/deps/onnxruntime/lib:/ucrt64/bin:$PATH"
+        for exe in dcpomatic/build/src/tools/*.exe; do
+          ldd "$exe" | { grep -iE "ucrt64|clang64|mingw64|onnxruntime" || true; } | awk '{print $3}' | sort -u | while read -r dll; do
+            [ -f "$dll" ] && cp -n "$dll" artifacts/windows/
+          done
+        done
+        # xmlsec loads its openssl crypto backend via dlopen at runtime, so ldd
+        # never sees it; bundle it (and re-run ldd on it to catch its own deps).
+        cp /ucrt64/bin/libxmlsec1-openssl.dll artifacts/windows/
+        ldd /ucrt64/bin/libxmlsec1-openssl.dll | { grep -iE "ucrt64|clang64|mingw64" || true; } | awk '{print $3}' | sort -u | while read -r dll; do
+          [ -f "$dll" ] && cp -n "$dll" artifacts/windows/
+        done
+        # ONNX Runtime DLLs (short import lib was used at link time)
+        cp dcpomatic/deps/onnxruntime/lib/*.dll artifacts/windows/
+        # Now copy the executables and model files
+        cp dcpomatic/build/src/tools/*.exe artifacts/windows/
+        cp dcpomatic/neural_hdr.onnx dcpomatic/neural_hdr.onnx.data artifacts/windows/
+        cd artifacts
+        zip -r dcpomatic-neural-hdr-win-x64.zip windows/
 
     - name: Upload Windows Artifact
       uses: actions/upload-artifact@v4
       with:
         name: dcpomatic-neural-hdr-win-x64
         path: artifacts/dcpomatic-neural-hdr-win-x64.zip
+
+    # Publish the zip to GitHub Releases automatically.
+    # - tag push (v*): attach to that tag's release (created if missing)
+    # - main push / manual dispatch: update the rolling "latest" pre-release
+    - name: Publish to Release
+      if: github.event_name != 'pull_request'
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $zip = "artifacts/dcpomatic-neural-hdr-win-x64.zip"
+        if ($env:GITHUB_REF -like "refs/tags/*") {
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --title $tag --generate-notes
+          }
+          gh release upload $tag $zip --clobber --repo $env:GITHUB_REPOSITORY
+        } else {
+          gh release view latest --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create latest --repo $env:GITHUB_REPOSITORY --title "Latest Build (main)" --notes "Rolling build from main. Updated automatically on every push." --prerelease --target $env:GITHUB_SHA
+          } else {
+            # move the rolling tag to the commit that was just built
+            gh api -X PATCH "repos/$env:GITHUB_REPOSITORY/git/refs/tags/latest" -f sha=$env:GITHUB_SHA -F force=true *> $null
+          }
+          gh release upload latest $zip --clobber --repo $env:GITHUB_REPOSITORY
+        }

@@ -93,6 +93,7 @@ Player::Player(shared_ptr<const Film> film, Image::Alignment subtitle_alignment,
 	, _fast(false)
 	, _tolerant(tolerant)
 	, _play_referenced(false)
+	, _dcp_decode_reduction(-1)
 	, _audio_merger(film->audio_frame_rate())
 	, _subtitle_alignment(subtitle_alignment)
 {
@@ -111,6 +112,7 @@ Player::Player(shared_ptr<const Film> film, shared_ptr<const Playlist> playlist_
 	, _fast(false)
 	, _tolerant(tolerant)
 	, _play_referenced(false)
+	, _dcp_decode_reduction(-1)
 	, _audio_merger(film->audio_frame_rate())
 {
 	construct();
@@ -309,7 +311,7 @@ Player::setup_pieces()
 		if (dcp) {
 			dcp->set_decode_referenced(_play_referenced);
 			if (_play_referenced) {
-				dcp->set_forced_reduction(_dcp_decode_reduction);
+				dcp->set_forced_reduction(_dcp_decode_reduction.load() < 0 ? boost::optional<int>() : boost::optional<int>(_dcp_decode_reduction.load()));
 			}
 		}
 
@@ -1548,12 +1550,12 @@ Player::set_dcp_decode_reduction(optional<int> reduction)
 {
 	ChangeSignaller<Player, int> cc(this, PlayerProperty::DCP_DECODE_REDUCTION);
 
-	if (reduction == _dcp_decode_reduction.load()) {
+	if (reduction == (_dcp_decode_reduction.load() < 0 ? boost::optional<int>() : boost::optional<int>(_dcp_decode_reduction.load()))) {
 		cc.abort();
 		return;
 	}
 
-	_dcp_decode_reduction = reduction;
+	_dcp_decode_reduction = reduction ? *reduction : -1;
 	setup_pieces();
 }
 

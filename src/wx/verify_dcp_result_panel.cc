@@ -45,6 +45,23 @@ using std::string;
 using std::vector;
 
 
+namespace {
+
+/* Older libdcp releases omit the final zero in this verification code. */
+template <typename Code>
+constexpr auto missing_tlm_marker(int) -> decltype(Code::MISSING_JPEG2000_TLM_MARKER)
+{
+	return Code::MISSING_JPEG2000_TLM_MARKER;
+}
+
+template <typename Code>
+constexpr auto missing_tlm_marker(long) -> decltype(Code::MISSING_JPEG200_TLM_MARKER)
+{
+	return Code::MISSING_JPEG200_TLM_MARKER;
+}
+
+}
+
 VerifyDCPResultPanel::VerifyDCPResultPanel(wxWindow* parent)
 	: wxPanel(parent, wxID_ANY)
 	, _types{
@@ -568,7 +585,7 @@ VerifyDCPResultPanel::add(shared_ptr<const VerifyDCPJob> job, bool many)
 				_("More JPEG2000 frames (not listed) contain invalid Rsiz values.")
 			);
 			break;
-		case dcp::VerificationNote::Code::MISSING_JPEG2000_TLM_MARKER:
+		case missing_tlm_marker<dcp::VerificationNote::Code>(0):
 			add(
 				i.second,
 				_("A JPEG2000 frame has no TLM marker."),

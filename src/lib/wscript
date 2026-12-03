@@ -259,6 +259,11 @@ def build(bld):
     obj.libpath = [onnxruntime_lib]
     obj.rpath = [onnxruntime_lib]  # Also set rpath for runtime
     obj.lib = ['onnxruntime']
+    # Propagate ONNX Runtime to consumers (tools link this static lib via 'use';
+    # waf does not forward obj.lib of a stlib unless exported).
+    obj.export_libs = ['onnxruntime']
+    obj.export_libpath = [onnxruntime_lib]
+    obj.export_rpath = [onnxruntime_lib]
     obj.uselib = """
                  AVCODEC AVUTIL AVFORMAT AVFILTER SWSCALE
                  BOOST_FILESYSTEM BOOST_THREAD BOOST_DATETIME BOOST_SIGNALS2 BOOST_REGEX
@@ -287,7 +292,9 @@ def build(bld):
     if bld.env.TARGET_OSX:
         obj.source += ' cross_osx.cc cross_unix.cc i18n_setup_osx.cc'
     if bld.env.TARGET_LINUX:
-        obj.source += ' cross_linux.cc cross_unix.cc i18n_setup_linux.cc'
+        obj.source += ' cross_linux.cc cross_unix.cc i18n_setup_linux.cc cinemaj2k_encoder.cc'
+        obj.lib += ['dl']
+        obj.export_libs += ['dl']
     if bld.env.STATIC_DCPOMATIC:
         obj.uselib += ' XMLPP'
 

@@ -1,0 +1,24 @@
+第三方成分声明
+================
+
+本库为 clean-room 自研实现，不包含 NVIDIA nvjpeg2k 的任何反编译代码。
+
+OpenJPEG (BSD-2-Clause)
+-----------------------
+文件 src/j2k_tables.h 中的以下数据表提取自 OpenJPEG 2.5.2
+(https://github.com/uclouvain/openjpeg, Copyright (c) 2002-2014,
+Universite catholique de Louvain (UCL), Belgium 等)：
+
+  - MQ 算术编码器状态表（ISO/IEC 15444-1 Table C.2）
+  - Tier-1 零编码/符号码上下文 LUT (lut_ctxno_zc, lut_ctxno_sc, lut_spb)
+  - Tier-1 归一化 MSE 递减 LUT (lut_nmsedec_*)
+
+这些表本身是 JPEG2000 标准规定的常量。OpenJPEG 以 BSD-2-Clause 分发，
+其版权与许可声明随上述引用一并保留。
+
+9/7 DWT 提升系数与合成范数表 also 源自公开标准与 OpenJPEG 实现。
+
+测试素材
+--------
+基准中使用的 StEM2 / ISDCF Framing chart 等素材为第三方版权内容，
+不包含在本仓库中。

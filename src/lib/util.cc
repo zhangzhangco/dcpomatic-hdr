@@ -72,7 +72,15 @@ extern "C" {
 LIBDCP_ENABLE_WARNINGS
 #include <curl/curl.h>
 #include <glib.h>
+#include <glibmm/init.h>
+#ifdef DCPOMATIC_WINDOWS
+#undef IN
+#undef OUT
+#undef WINDING
+#undef ALTERNATE
+#endif
 #include <pangomm/init.h>
+#include <pangomm/wrap_init.h>
 #include <unicode/utypes.h>
 #include <unicode/unistr.h>
 #include <unicode/translit.h>
@@ -476,7 +484,10 @@ LIBDCP_ENABLE_WARNINGS
 	setenv("FONTCONFIG_PATH", fontconfig.string().c_str(), 1);
 #endif
 
-	Pango::init();
+	// pangomm >= 2.48 (MSYS2) no longer exports Pango::init(); wrap_init()
+	// is the underlying type-registration entry point present in all versions.
+	Glib::init();
+	Pango::wrap_init();
 	dcp::init(libdcp_resources_path());
 
 #if defined(DCPOMATIC_WINDOWS) || defined(DCPOMATIC_OSX)

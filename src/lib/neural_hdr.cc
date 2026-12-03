@@ -3,6 +3,7 @@
 */
 
 #include "neural_hdr.h"
+#include <boost/dll.hpp>
 #include "dcpomatic_assert.h"
 #include "config.h"
 #include <cmath>
@@ -16,12 +17,30 @@
 #include "internet.h"
 #include <boost/filesystem.hpp>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 using std::shared_ptr;
 using std::make_shared;
 using std::min;
 using std::max;
 using std::string;
 using std::vector;
+
+/** ONNX Runtime uses ORTCHAR_T (wchar_t on Windows, char elsewhere) for
+ * model paths. Convert the UTF-8 std::string accordingly. */
+static std::basic_string<ORTCHAR_T> ort_path(const std::string& utf8) {
+#ifdef _WIN32
+    if (utf8.empty()) return std::wstring();
+    int len = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), (int)utf8.size(), nullptr, 0);
+    std::wstring wide(len, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), (int)utf8.size(), &wide[0], len);
+    return wide;
+#else
+    return utf8;
+#endif
+}
 
 // === Global ORT Session Management ===
 struct OrtContext {
@@ -62,7 +81,7 @@ static void init_ort_session(const std::string& model_path) {
             gpu_options.AppendExecutionProvider_CUDA(cuda_options);
 
             std::cout << "[NEURAL_HDR] Attempting to load model with CUDA from " << model_path << " ..." << std::endl;
-            g_ort_ctx->session.reset(new Ort::Session(g_ort_ctx->env, model_path.c_str(), gpu_options));
+            g_ort_ctx->session.reset(new Ort::Session(g_ort_ctx->env, ort_path(model_path).c_str(), gpu_options));
             std::cout << "[NEURAL_HDR] Model loaded successfully with CUDA." << std::endl;
             session_created = true;
         } catch (const std::exception& e) {
@@ -78,7 +97,7 @@ static void init_ort_session(const std::string& model_path) {
             cpu_options.SetIntraOpNumThreads(4); 
             cpu_options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
             
-            g_ort_ctx->session.reset(new Ort::Session(g_ort_ctx->env, model_path.c_str(), cpu_options));
+            g_ort_ctx->session.reset(new Ort::Session(g_ort_ctx->env, ort_path(model_path).c_str(), cpu_options));
             std::cout << "[NEURAL_HDR] Model loaded successfully with CPU." << std::endl;
         }
     } catch (const std::exception& e) {
@@ -167,9 +186,10 @@ NeuralHDR::Config::load_from_config()
     
     c.enable = global_config->neural_hdr_enable();
     
-    // Hardcoded model path relative to executable
+    // Model path relative to the executable (cross-platform; works inside
+    // a macOS .app bundle where the exe lives in Contents/MacOS).
     try {
-        boost::filesystem::path exe = boost::filesystem::read_symlink("/proc/self/exe");
+        boost::filesystem::path exe = boost::dll::program_location();
         c.model_path = (exe.parent_path() / "neural_hdr.onnx").string();
     } catch (...) {
         c.model_path = "neural_hdr.onnx"; // Fallback to CWD

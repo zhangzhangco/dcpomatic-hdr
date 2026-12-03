@@ -119,11 +119,19 @@ def build(bld):
     except:
         pass
 
+    # ONNX Runtime is linked into the static libdcpomatic2.a but waf does not
+    # forward a stlib's obj.lib through 'use'; add it explicitly to every tool.
+    onnxruntime_lib = bld.path.parent.parent.find_dir('deps/onnxruntime/lib').abspath()
+
     for t in cli_tools:
         obj = bld(features='cxx cxxprogram')
         obj.uselib = uselib
         obj.includes = ['..']
         obj.use    = ['libdcpomatic2']
+        obj.lib = ['onnxruntime']
+        obj.libpath = [onnxruntime_lib]
+        if bld.env.TARGET_OSX:
+            obj.framework = ['IOKit', 'Foundation', 'DiskArbitration', 'ApplicationServices', 'CoreFoundation']
         obj.source = '%s.cc' % t
         if (bld.env.TARGET_WINDOWS_64 or bld.env.TARGET_WINDOWS_32) and t == 'dcpomatic_disk_writer':
             obj.source += ' ../../%s' % (make_rc(t, None, bld.env.VARIANT))
@@ -150,6 +158,10 @@ def build(bld):
     for t in gui_tools:
         obj = bld(features='cxx cxxprogram')
         obj.uselib = uselib
+        obj.lib = ['onnxruntime']
+        obj.libpath = [onnxruntime_lib]
+        if bld.env.TARGET_OSX:
+            obj.framework = ['IOKit', 'Foundation', 'DiskArbitration', 'ApplicationServices', 'CoreFoundation']
         if bld.env.BUILD_STATIC or bld.env.TARGET_LINUX:
             obj.uselib += ' GTK'
         obj.uselib += ' WXWIDGETS'

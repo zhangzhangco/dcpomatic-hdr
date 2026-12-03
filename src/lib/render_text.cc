@@ -27,6 +27,12 @@
 #include "render_text.h"
 #include "util.h"
 #include <dcp/warnings.h>
+#ifdef DCPOMATIC_WINDOWS
+#undef IN
+#undef OUT
+#undef WINDING
+#undef ALTERNATE
+#endif
 #include <cairomm/cairomm.h>
 LIBDCP_DISABLE_WARNINGS
 #include <pangomm.h>

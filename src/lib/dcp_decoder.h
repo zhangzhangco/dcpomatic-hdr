@@ -34,6 +34,7 @@
 #include <dcp/mpeg2_transcode.h>
 #include <dcp/sound_asset_reader.h>
 #include <dcp/text_asset.h>
+#include <cstdint>
 
 
 namespace dcp {

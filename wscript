@@ -676,6 +676,7 @@ def configure(conf):
                            """,
                        msg='Checking for boost::asio::io_context',
                        define_name='DCPOMATIC_HAVE_BOOST_ASIO_IO_CONTEXT',
+                       uselib='WINSOCK2',
                        mandatory=False)
 
         conf.check_cxx(fragment="""
@@ -684,6 +685,7 @@ def configure(conf):
                            """,
                        msg='Checking for boost::asio::ip::basic_resolver_results',
                        define_name='DCPOMATIC_HAVE_BOOST_ASIO_IP_BASIC_RESOLVER_RESULTS',
+                       uselib='WINSOCK2',
                        mandatory=False)
                     
 
@@ -716,8 +718,10 @@ def configure(conf):
     if not datadir:
         datadir = os.path.join(conf.env.PREFIX, 'share')
 
-    conf.define('LOCALEDIR', os.path.join(datadir, 'locale'))
-    conf.define('DATADIR', datadir)
+    # Renamed from LOCALEDIR/DATADIR: Windows objidl.h typedefs an enum
+    # named DATADIR, so -DDATADIR="..." breaks any TU including windows.h.
+    conf.define('DCPOMATIC_LOCALEDIR', os.path.join(datadir, 'locale'))
+    conf.define('DCPOMATIC_DATADIR', datadir)
 
     conf.recurse('src')
     if not conf.env.DISABLE_TESTS:

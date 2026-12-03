@@ -22,6 +22,7 @@
 #include <dcp/array_data.h>
 #include <boost/thread/mutex.hpp>
 #include <boost/filesystem.hpp>
+#include <cstdint>
 
 class FFmpegImageProxy : public ImageProxy
 {

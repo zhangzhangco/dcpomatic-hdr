@@ -2,6 +2,7 @@ name: Build Linux
 
 on:
   push:
+    branches: [main]
     tags:
       - 'v*'
   workflow_dispatch:
@@ -11,11 +12,12 @@ on:
         required: false
         default: 'false'
 
+permissions:
+  contents: write
+
 env:
-  LIBDCP_VERSION: v1.10.45
-  LIBSUB_VERSION: v1.6.58
-  LIBCXML_VERSION: v0.17.7
-  ASDCPLIB_VERSION: carl-2.13.4-dcpomatic
+  # libdcp commit where the HDR patch applies cleanly
+  LIBDCP_COMMIT: 360a935d7422c0fae0c85f32447e751f26fc37d5
   ONNXRUNTIME_VERSION: 1.19.2
 
 jobs:
@@ -106,16 +108,23 @@ jobs:
       run: |
         git clone https://github.com/cth103/libdcp.git libdcp
         cd libdcp
+        git checkout ${{ env.LIBDCP_COMMIT }}
         # Force a tag to ensure version detection works
         git tag -f v1.10.0
-        
+
         # Apply HDR Integration Patch
         echo "Applying HDR patch..."
-        git apply ../dcpomatic/libdcp_hdr_integration.patch
-        
+        patch -p1 < ../dcpomatic/libdcp_hdr_integration.patch
+        # OpenSSL 3.x const-correctness & opaque ASN1_TIME (ubuntu-22.04):
+        # overlay upstream main's certificate.cc/h and add the matching checks.
+        git checkout origin/main -- src/certificate.cc src/certificate.h
+        python3 ../dcpomatic/.github/scripts/libdcp_openssl_checks.py .
+        # upstream bug: pc.in substitution reads undefined XMLPP_ABI -> "libxml++-[]"
+        sed -i 's/bld.env.XMLPP_ABI/bld.env.XMLPP_API/' wscript
+
         export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/usr/local/lib64/pkgconfig:$PKG_CONFIG_PATH
-        
-        CXXFLAGS="-I/usr/local/include" ./waf configure --prefix=/usr/local --disable-tests --disable-examples --disable-benchmarks --disable-dumpimage
+
+        CXXFLAGS="-I/usr/local/include" ./waf configure --prefix=/usr/local --disable-tests --disable-examples --disable-benchmarks --disable-dumpimage || (cat build/config.log && exit 1)
         ./waf build
         sudo ./waf install
         sudo ldconfig
@@ -125,9 +134,8 @@ jobs:
       run: |
         git clone https://github.com/cth103/libsub.git libsub
         cd libsub
-        git checkout ${{ env.LIBSUB_VERSION }} || true
         git tag -f v1.6.58
-        ./waf configure --prefix=/usr/local
+        ./waf configure --prefix=/usr/local --disable-tests || (cat build/config.log && exit 1)
         ./waf build
         sudo ./waf install
         sudo ldconfig
@@ -139,24 +147,33 @@ jobs:
         cd leqm-nrt
         git checkout d75d0af984d9c14bfefca8f1bdbc215c3bf3a388
         cp ../dcpomatic/waf .
-        ./waf configure --prefix=/usr/local
+        # library target compiles sf_* calls but never linked sndfile; add uselib
+        sed -i "s|    obj.source = 'leqm_nrt.cc'|    obj.source = 'leqm_nrt.cc'\n    obj.uselib = 'SNDFILE'|" src/wscript
+        # API_VERSION is never defined; pc includedir would become "libdcp[]"
+        sed -i "s|'%s/include/libdcp%s' % (bld.env.PREFIX, bld.env.API_VERSION)|'%s/include' % bld.env.PREFIX|" wscript
+        ./waf configure --prefix=/usr/local || (cat build/config.log && exit 1)
         ./waf build
         sudo ./waf install
         sudo ldconfig
 
-    # ---- Setup ONNX Runtime ----
+    # ---- Setup ONNX Runtime (GitHub release assets are gone; use NuGet) ----
     - name: Setup ONNX Runtime
       run: |
-        wget -q https://github.com/microsoft/onnxruntime/releases/download/v${{ env.ONNXRUNTIME_VERSION }}/onnxruntime-linux-x64-${{ env.ONNXRUNTIME_VERSION }}.tgz
-        tar -xzf onnxruntime-linux-x64-${{ env.ONNXRUNTIME_VERSION }}.tgz
-        sudo cp -r onnxruntime-linux-x64-${{ env.ONNXRUNTIME_VERSION }}/include/* /usr/local/include/
-        sudo cp -r onnxruntime-linux-x64-${{ env.ONNXRUNTIME_VERSION }}/lib/* /usr/local/lib/
+        V=${{ env.ONNXRUNTIME_VERSION }}
+        wget -q -O ort.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$V"
+        unzip -q ort.nupkg -d ort-nuget
+        sudo cp -r ort-nuget/build/native/include/* /usr/local/include/
+        sudo cp ort-nuget/runtimes/linux-x64/native/libonnxruntime.so /usr/local/lib/
+        sudo cp ort-nuget/runtimes/linux-x64/native/libonnxruntime_providers_shared.so /usr/local/lib/
+        # SONAME is libonnxruntime.so.1
+        sudo ln -sf libonnxruntime.so /usr/local/lib/libonnxruntime.so.1
         sudo ldconfig
-        
+
         # Also copy to deps folder for wscript compatibility
-        mkdir -p dcpomatic/deps/onnxruntime
-        cp -r onnxruntime-linux-x64-${{ env.ONNXRUNTIME_VERSION }}/include dcpomatic/deps/onnxruntime/
-        cp -r onnxruntime-linux-x64-${{ env.ONNXRUNTIME_VERSION }}/lib dcpomatic/deps/onnxruntime/
+        mkdir -p dcpomatic/deps/onnxruntime/include dcpomatic/deps/onnxruntime/lib
+        cp -r ort-nuget/build/native/include/* dcpomatic/deps/onnxruntime/include/
+        cp ort-nuget/runtimes/linux-x64/native/*.so dcpomatic/deps/onnxruntime/lib/
+        ln -sf libonnxruntime.so dcpomatic/deps/onnxruntime/lib/libonnxruntime.so.1
 
     # ---- Build DCP-o-matic ----
     - name: Configure and Build DCP-o-matic
@@ -164,8 +181,9 @@ jobs:
         cd dcpomatic
         export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/usr/local/lib64/pkgconfig:$PKG_CONFIG_PATH
         export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
-        CXXFLAGS="-I/usr/local/include" ./waf configure --prefix=/usr/local --disable-tests
+        CXXFLAGS="-I/usr/local/include" ./waf configure --prefix=/usr/local --disable-tests || (cat build/config.log && exit 1)
         ./waf build -j$(nproc)
+        ./waf install --destdir="$PWD/build/package"
 
     # ---- Package Artifacts ----
     - name: Package Linux Build
@@ -174,30 +192,37 @@ jobs:
         mkdir -p artifacts/linux/share
         
         # Copy locale (translations) and resources
-        cp -r /usr/local/share/locale artifacts/linux/share/
-        cp -r /usr/local/share/dcpomatic2 artifacts/linux/share/
+        cp -r dcpomatic/build/package/usr/local/share/locale artifacts/linux/share/
+        cp -r dcpomatic/build/package/usr/local/share/dcpomatic2 /usr/local/share/libdcp artifacts/linux/share/
         
         # Copy executables to bin/ for standard layout
         mkdir -p artifacts/linux/bin
         cp dcpomatic/build/src/tools/dcpomatic2 artifacts/linux/bin/
         cp dcpomatic/build/src/tools/dcpomatic2_player artifacts/linux/bin/
         cp dcpomatic/build/src/tools/dcpomatic2_cli artifacts/linux/bin/
+        cp dcpomatic/build/src/tools/dcpomatic2_create artifacts/linux/bin/
         cp dcpomatic/build/src/tools/dcpomatic2_batch artifacts/linux/bin/
         cp dcpomatic/build/src/tools/dcpomatic2_kdm artifacts/linux/bin/
         cp dcpomatic/build/src/tools/dcpomatic2_server artifacts/linux/bin/ || true
         cp dcpomatic/build/src/tools/dcpomatic2_combiner artifacts/linux/bin/ || true
-        cp dcpomatic/build/src/tools/dcpomatic2_verify artifacts/linux/bin/ || true
+        cp dcpomatic/build/src/tools/dcpomatic2_verifier artifacts/linux/bin/ || true
         
         # Copy dcpomatic shared libraries
         cp dcpomatic/build/src/lib/libdcpomatic2.so* artifacts/linux/lib/
         cp dcpomatic/build/src/wx/libdcpomatic2-wx.so* artifacts/linux/lib/
+        for library in libcinemaj2k-cuda.so libcinemaj2k-musa.so libcudart.so.12; do
+          cp "dcpomatic/platform/linux/cinemaj2k/$library" artifacts/linux/lib/
+        done
+        mkdir -p artifacts/linux/share/licenses/cinemaj2k
+        cp dcpomatic/platform/linux/cinemaj2k/{LICENSE,NOTICE,NVIDIA-CUDA-EULA.txt,OpenJPEG-LICENSE.txt} artifacts/linux/share/licenses/cinemaj2k/
+        cp dcpomatic/CRIFSTJ2K_INTEGRATION.md artifacts/linux/share/licenses/cinemaj2k/
         
         # Copy dependency libraries
         cp /usr/local/lib/libdcp-1.0.so* artifacts/linux/lib/ || true
         cp /usr/local/lib/libsub-1.0.so* artifacts/linux/lib/ || true
         cp /usr/local/lib/libcxml.so* artifacts/linux/lib/ || true
-        cp /usr/local/lib/libasdcp-dcpomatic.so* artifacts/linux/lib/ || true
-        cp /usr/local/lib/libkumu-dcpomatic.so* artifacts/linux/lib/ || true
+        cp /usr/local/lib/libasdcp*.so* /usr/local/lib/libkumu*.so* artifacts/linux/lib/
+        cp /usr/local/lib/libleqm_nrt.so* artifacts/linux/lib/
         cp /usr/local/lib/libonnxruntime.so* artifacts/linux/lib/
         
         # Create run script
@@ -214,11 +239,23 @@ jobs:
         cd artifacts
         tar -czvf dcpomatic-neural-hdr-linux-x64.tar.gz linux/
 
+    - name: Smoke-test packaged CLI
+      run: |
+        artifacts/linux/run.sh dcpomatic2_cli --version
+        artifacts/linux/run.sh dcpomatic2_cli --help | grep -- --j2k-encoder
+
     - name: Upload Linux Artifact
       uses: actions/upload-artifact@v4
       with:
         name: dcpomatic-neural-hdr-linux-x64
         path: artifacts/dcpomatic-neural-hdr-linux-x64.tar.gz
+
+    - name: Upload Linux package to latest release
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release upload latest artifacts/dcpomatic-neural-hdr-linux-x64.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
 
     - name: Create Release
       if: startsWith(github.ref, 'refs/tags/')

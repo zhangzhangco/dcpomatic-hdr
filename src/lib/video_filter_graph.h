@@ -20,6 +20,7 @@
 
 
 #include "filter_graph.h"
+#include <cstdint>
 
 
 class VideoFilterGraph : public FilterGraph

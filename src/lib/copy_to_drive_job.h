@@ -21,6 +21,7 @@
 #include "cross.h"
 #include "job.h"
 #include "nanomsg.h"
+#include <cstdint>
 
 class CopyToDriveJob : public Job
 {

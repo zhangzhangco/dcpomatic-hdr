@@ -88,6 +88,9 @@ help(function <void (string)> out)
 	out("  -f, --flags                       show flags passed to C++ compiler on build\n");
 	out("  -n, --no-progress                 do not print progress to stdout\n");
 	out("  -r, --no-remote                   do not use any remote servers\n");
+#ifdef DCPOMATIC_LINUX
+	out("      --j2k-encoder <backend>       select openjpeg, cuda or musa for local JPEG 2000 encoding\n");
+#endif
 	out("  -t, --threads                     specify number of local encoding threads (overriding configuration)\n");
 	out("  -j, --json <port>                 run a JSON server on the specified port\n");
 	out("  -k, --keep-going                  keep running even when the job is complete\n");
@@ -280,6 +283,9 @@ encode_cli(int argc, char* argv[], function<void (string)> out, function<void ()
 	bool progress = true;
 	bool no_remote = false;
 	optional<int> threads;
+#ifdef DCPOMATIC_LINUX
+	optional<string> j2k_encoder;
+#endif
 	optional<int> json_port;
 	bool keep_going = false;
 	bool dump = false;
@@ -317,6 +323,9 @@ encode_cli(int argc, char* argv[], function<void (string)> out, function<void ()
 			{ "export-format", required_argument, 0, 'C' },
 			{ "export-filename", required_argument, 0, 'D' },
 			{ "hints", no_argument, 0, 'E' },
+#ifdef DCPOMATIC_LINUX
+			{ "j2k-encoder", required_argument, 0, 'F' },
+#endif
 			{ 0, 0, 0, 0 }
 		};
 
@@ -379,6 +388,14 @@ encode_cli(int argc, char* argv[], function<void (string)> out, function<void ()
 		case 'E':
 			hints = true;
 			break;
+#ifdef DCPOMATIC_LINUX
+		case 'F':
+			j2k_encoder = optarg;
+			if (*j2k_encoder != "openjpeg" && *j2k_encoder != "cuda" && *j2k_encoder != "musa") {
+				return string{"Invalid --j2k-encoder value (use openjpeg, cuda or musa)"};
+			}
+			break;
+#endif
 		}
 	}
 
@@ -520,6 +537,12 @@ encode_cli(int argc, char* argv[], function<void (string)> out, function<void ()
 	if (threads) {
 		Config::instance()->set_master_encoding_threads(threads.get());
 	}
+
+#ifdef DCPOMATIC_LINUX
+	if (j2k_encoder) {
+		Config::instance()->set_j2k_encoder_backend(*j2k_encoder);
+	}
+#endif
 
 	shared_ptr<Film> film;
 	try {

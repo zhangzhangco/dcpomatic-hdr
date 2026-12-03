@@ -34,6 +34,7 @@
 #undef ERROR
 #include <boost/thread/mutex.hpp>
 #include <boost/optional.hpp>
+#include <cstdint>
 
 #ifdef DCPOMATIC_WINDOWS
 #define WEXITSTATUS(w) (w)

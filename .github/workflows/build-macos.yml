@@ -15,20 +15,25 @@ on:
         default: 'false'
 
 env:
-  LIBDCP_VERSION: v1.10.45
-  LIBSUB_VERSION: v1.6.58
-  LIBCXML_VERSION: v0.17.7
-  ASDCPLIB_VERSION: carl-2.13.4-dcpomatic
+  # libdcp commit where the HDR patch applies cleanly
+  LIBDCP_COMMIT: 360a935d7422c0fae0c85f32447e751f26fc37d5
   ONNXRUNTIME_VERSION: 1.19.2
 
 jobs:
   # ============================================================================
-  # macOS Build
+  # macOS Build (ARM64)
+  # macos-14 retired 2026-11-02; macos-15 arm64 has capacity constraints.
+  # macos-26 (Tahoe) arm64 is the current macos-latest GA image.
+  # Homebrew now carries versioned legacy formulas (libxml++@2, glibmm@2.66,
+  # pangomm@2.46, cairomm@1.14, libsigc++@2), so the manual C++ binding builds
+  # are no longer needed.
   # ============================================================================
   build-macos:
-    name: macOS (ARM64/M1)
-    runs-on: macos-14
-    
+    name: macOS (ARM64)
+    runs-on: macos-15
+    permissions:
+      contents: write
+
     steps:
     - name: Checkout DCP-o-matic
       uses: actions/checkout@v4
@@ -39,156 +44,101 @@ jobs:
       run: |
         brew update
         brew install \
-          boost wxwidgets libxml2 xmlsec1 openssl@3 curl libzip libssh \
-          pangomm cairomm libsndfile libsamplerate icu4c nettle x264 sqlite \
-          xerces-c libharu fmt nanomsg pkg-config autoconf automake libtool cmake gettext ffmpeg rtaudio glib meson ninja
+          boost wxwidgets@3.2 libxml2 libxml++@2 glibmm@2.66 libsigc++@2 \
+          pangomm@2.46 cairomm@1.14 xmlsec1 openssl@4 curl libzip libssh \
+          pango cairo libsndfile libsamplerate icu4c@79 nettle x264 sqlite \
+          xerces-c libharu fmt nanomsg pkg-config autoconf automake libtool \
+          cmake gettext ffmpeg rtaudio glib openjpeg meson ninja wget
+        # libxml++ 2.6 headers still use std::auto_ptr, removed in C++17
+        # (this fork builds everything with -std=c++17). brew's include dir
+        # is a symlink into the Cellar; find -L follows it so the real
+        # headers get patched (saxparser/textreader/schema headers too).
+        find -L $(brew --prefix)/include/libxml++-2.6 -name "*.h" \
+          -exec sed -i '' 's/std::auto_ptr/std::unique_ptr/g' {} +
+
+    # ---- Prepare Boost libraries (header-only system/regex in 1.92) ----
+    - name: Prepare Boost libraries (macOS)
+      run: |
+        PREFIX=$(brew --prefix)
+        cd "$PREFIX/lib"
+        # boost 1.92 made system and regex header-only; brew ships no
+        # libboost_system/libboost_regex dylibs. waf checks link -lboost_system
+        # / -lboost_regex unconditionally, so provide dummy static archives.
+        echo "int dsh_dummy_symbol;" > /tmp/dsh_dummy.c
+        clang -c /tmp/dsh_dummy.c -o /tmp/dsh_dummy.o
+        for name in boost_system boost_regex; do
+          if [ ! -e "lib${name}.dylib" ] && [ ! -e "lib${name}.a" ]; then
+            ar rc "lib${name}.a" /tmp/dsh_dummy.o
+            ranlib "lib${name}.a"
+          fi
+        done
 
     # ---- Build asdcplib ----
     - name: Build asdcplib (macOS)
       run: |
         git clone --branch dcpomatic-2.13.0 https://github.com/cth103/asdcplib.git asdcplib
         cd asdcplib
+        sed -i '' "s|ctx.exec_command('/sbin/ldconfig')|pass|" wscript
         PREFIX=$(brew --prefix)
-        export CXXFLAGS="-I$PREFIX/include -Wno-deprecated-declarations -std=c++11"
+        export CXXFLAGS="-I$PREFIX/include -Wno-deprecated-declarations"
         export CPPFLAGS="-I$PREFIX/include"
-        export LDFLAGS="-L$PREFIX/lib"
-        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
-        ./waf configure --prefix=/usr/local
+        export LDFLAGS="-L$PREFIX/lib -L$PREFIX/opt/icu4c@79/lib -L$PREFIX/opt/openssl@4/lib"
+        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/opt/openssl@4/lib/pkgconfig:$PREFIX/opt/icu4c@79/lib/pkgconfig:$PKG_CONFIG_PATH"
+        ./waf configure --prefix=$PREFIX || (cat build/config.log && exit 1)
         ./waf build
-        sudo ./waf install
-
-    # ---- Build libsigc++ 2.10 (Manual build for macOS) ----
-    - name: Build libsigc++ 2.10 (macOS)
-      run: |
-        wget https://download.gnome.org/sources/libsigc++/2.10/libsigc++-2.10.8.tar.xz
-        tar xf libsigc++-2.10.8.tar.xz
-        cd libsigc++-2.10.8
-        mkdir -p build
-        meson setup build --prefix=/usr/local
-        ninja -C build
-        sudo ninja -C build install
-
-    # ---- Build glibmm 2.66 (Manual build for macOS) ----
-    - name: Build glibmm 2.66 (macOS)
-      run: |
-        wget https://download.gnome.org/sources/glibmm/2.66/glibmm-2.66.6.tar.xz
-        tar xf glibmm-2.66.6.tar.xz
-        cd glibmm-2.66.6
-        PREFIX=$(brew --prefix)
-        export CXXFLAGS="-I$PREFIX/include -std=c++11"
-        export LDFLAGS="-L$PREFIX/lib"
-        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
-        mkdir -p build
-        meson setup build --prefix=/usr/local
-        ninja -C build
-        sudo ninja -C build install
-
-    # ---- Build libxml++ 2.6 (Manual build for macOS) ----
-    - name: Build libxml++ 2.6 (macOS)
-      run: |
-        wget https://download.gnome.org/sources/libxml++/2.40/libxml++-2.40.1.tar.xz
-        tar xf libxml++-2.40.1.tar.xz
-        cd libxml++-2.40.1
-        PREFIX=$(brew --prefix)
-        export CXXFLAGS="-I$PREFIX/include -std=c++11"
-        export LDFLAGS="-L$PREFIX/lib"
-        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
-        ./configure --prefix=/usr/local
-        make -j$(sysctl -n hw.ncpu)
-        sudo make install
-
-    # ---- Build cairomm 1.0 (Manual build for macOS) ----
-    - name: Build cairomm 1.0 (macOS)
-      run: |
-        wget https://cairographics.org/releases/cairomm-1.12.2.tar.gz
-        tar xf cairomm-1.12.2.tar.gz
-        cd cairomm-1.12.2
-        PREFIX=$(brew --prefix)
-        export CXXFLAGS="-I$PREFIX/include -std=c++11"
-        export LDFLAGS="-L$PREFIX/lib"
-        export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:$PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
-        ./configure --prefix=/usr/local
-        make -j$(sysctl -n hw.ncpu)
-        sudo make install
-
-    # ---- Build pangomm 1.4 (Manual build for macOS) ----
-    - name: Build pangomm 1.4 (macOS)
-      run: |
-        # Use pangomm 2.46.3 (last version providing pangomm-1.4 API) for compatibility with newer Pango
-        wget https://download.gnome.org/sources/pangomm/2.46/pangomm-2.46.3.tar.xz
-        tar xf pangomm-2.46.3.tar.xz
-        cd pangomm-2.46.3
-        PREFIX=$(brew --prefix)
-        export CXXFLAGS="-I$PREFIX/include -std=c++11"
-        export LDFLAGS="-L$PREFIX/lib"
-        export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:$PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
-        
-        # Pangomm 2.46 uses Meson
-        mkdir -p build
-        meson setup build --prefix=/usr/local
-        ninja -C build
-        sudo ninja -C build install
+        ./waf install
 
     # ---- Build libcxml ----
     - name: Build libcxml (macOS)
       run: |
         git clone https://github.com/cth103/libcxml.git libcxml
         cd libcxml
-        # Force a tag to ensure version detection works
+        # upstream has no tags; force one so version detection and the
+        # "libcxml >= 0.17.0" pkg-config check succeed
         git tag -f v0.17.10
         PREFIX=$(brew --prefix)
-        export CXXFLAGS="-I$PREFIX/include -Wno-deprecated-declarations -std=c++11"
-        export CPPFLAGS="-I$PREFIX/include"
-        export LDFLAGS="-L$PREFIX/lib"
-        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
-        ./waf configure --prefix=/usr/local
+        export CXXFLAGS="-I$PREFIX/include -Wno-deprecated-declarations"
+        export LDFLAGS="-L$PREFIX/lib -L$PREFIX/opt/icu4c@79/lib -L$PREFIX/opt/openssl@4/lib"
+        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/opt/openssl@4/lib/pkgconfig:$PREFIX/opt/icu4c@79/lib/pkgconfig:$PKG_CONFIG_PATH"
+        ./waf configure --prefix=$PREFIX --disable-tests || (cat build/config.log && exit 1)
         ./waf build
-        sudo ./waf install
+        ./waf install
 
-    # ---- Install fast_float (required by libdcp) ----
+    # ---- Install fast_float ----
     - name: Install fast_float (macOS)
       run: |
-        git clone https://github.com/fastfloat/fast_float.git fast_float
-        cd fast_float
-        sudo mkdir -p /usr/local/include/fast_float
-        sudo cp -r include/fast_float/* /usr/local/include/fast_float/
+        git clone --depth 1 https://github.com/fastfloat/fast_float.git fast_float
+        PREFIX=$(brew --prefix)
+        mkdir -p $PREFIX/include/fast_float
+        cp -r fast_float/include/fast_float/* $PREFIX/include/fast_float/
 
     # ---- Build libdcp with HDR Patch ----
     - name: Build libdcp with HDR Patch (macOS)
       run: |
         git clone https://github.com/cth103/libdcp.git libdcp
         cd libdcp
+        git checkout ${{ env.LIBDCP_COMMIT }}
         git tag -f v1.10.0
-        # Apply patch for neural HDR integration
-        git apply ../dcpomatic/libdcp_hdr_integration.patch
+        patch -p1 < ../dcpomatic/libdcp_hdr_integration.patch
+        # OpenSSL 3+/4.x const-correctness & opaque ASN1_TIME (brew openssl@4):
+        # overlay upstream main's certificate.cc/h and add the matching checks.
+        git checkout origin/main -- src/certificate.cc src/certificate.h
+        python3 ../dcpomatic/.github/scripts/libdcp_openssl_checks.py .
+        # upstream bug: pc.in substitution reads undefined XMLPP_ABI
+        sed -i '' 's/bld.env.XMLPP_ABI/bld.env.XMLPP_API/' wscript
+        sed -i '' "s|ctx.exec_command('/sbin/ldconfig')|pass|" wscript
         PREFIX=$(brew --prefix)
-        BOOST_PREFIX=$(brew --prefix boost)
-        
-        # Manual OpenJPEG Build (since brew is failing us)
-        echo "Building OpenJPEG from source..."
-        wget https://github.com/uclouvain/openjpeg/archive/v2.5.0.tar.gz
-        tar xf v2.5.0.tar.gz
-        cd openjpeg-2.5.0
-        # Patch CMakeLists.txt for modern CMake compatibility
-        sed -i 's/cmake_minimum_required(VERSION 2.8.11)/cmake_minimum_required(VERSION 3.5)/' CMakeLists.txt
-        mkdir build
-        cd build
-        cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX
-        make -j$(sysctl -n hw.ncpu)
-        sudo make install
-        cd ../..
-        
-        # Add all suppressions and includes
-        export CXXFLAGS="-I/usr/local/include -I$PREFIX/include -I$BOOST_PREFIX/include -I$PREFIX/include/openjpeg-2.5 -Wno-deprecated -Wno-deprecated-declarations -Wno-inconsistent-missing-override -Wno-unused-private-field -Wno-unused-variable -Wno-mismatched-tags -std=c++11"
-        export CPPFLAGS="-I/usr/local/include -I$PREFIX/include -I$BOOST_PREFIX/include"
-        export LDFLAGS="-L/usr/local/lib -L$PREFIX/lib -L$BOOST_PREFIX/lib"
-        
-        # Explicitly add openjpeg pkgconfig path (from our manual install)
-        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
-        
-        ./waf configure --prefix=/usr/local --disable-benchmarks --disable-dumpimage --disable-tests --disable-examples
-        ./waf build
-        sudo ./waf install
+        export CXXFLAGS="-I$PREFIX/include -Wno-deprecated-declarations -Wno-unused-parameter"
+        export LDFLAGS="-L$PREFIX/lib -L$PREFIX/opt/icu4c@79/lib -L$PREFIX/opt/openssl@4/lib"
+        # brew libharu ships libhpdf.pc (or none); libdcp looks for 'libharu'.
+        # Provide a libharu.pc alias so pdf_formatter.h gets built/installed.
+        if [ ! -f "$PREFIX/lib/pkgconfig/libharu.pc" ]; then
+          printf 'prefix=%s\nexec_prefix=${prefix}\nlibdir=${exec_prefix}/lib\nincludedir=${prefix}/include\nName: libharu\nDescription: PDF library\nVersion: 2.4.6\nLibs: -L${libdir} -lhpdf\nCflags: -I${includedir}\n' "$PREFIX" > "$PREFIX/lib/pkgconfig/libharu.pc"
+        fi
+        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/opt/openssl@4/lib/pkgconfig:$PREFIX/opt/icu4c@79/lib/pkgconfig:$PKG_CONFIG_PATH"
+        ./waf configure --prefix=$PREFIX --disable-tests --disable-examples --disable-benchmarks --disable-dumpimage || (cat build/config.log && exit 1)
+        ./waf build -j$(sysctl -n hw.ncpu)
+        ./waf install
 
     # ---- Build libsub ----
     - name: Build libsub (macOS)
@@ -196,14 +146,14 @@ jobs:
         git clone https://github.com/cth103/libsub.git libsub
         cd libsub
         git tag -f v1.6.58
+        sed -i '' "s|ctx.exec_command('/sbin/ldconfig')|pass|" wscript
         PREFIX=$(brew --prefix)
-        export CXXFLAGS="-I$PREFIX/include -Wno-deprecated-declarations -std=c++11"
-        export CPPFLAGS="-I$PREFIX/include"
-        export LDFLAGS="-L$PREFIX/lib"
-        export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:$PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
-        ./waf configure --prefix=/usr/local
-        ./waf build
-        sudo ./waf install
+        export CXXFLAGS="-I$PREFIX/include -Wno-deprecated-declarations"
+        export LDFLAGS="-L$PREFIX/lib -L$PREFIX/opt/icu4c@79/lib -L$PREFIX/opt/openssl@4/lib"
+        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/opt/openssl@4/lib/pkgconfig:$PREFIX/opt/icu4c@79/lib/pkgconfig:$PKG_CONFIG_PATH"
+        ./waf configure --prefix=$PREFIX --disable-tests || (cat build/config.log && exit 1)
+        ./waf build -j$(sysctl -n hw.ncpu)
+        ./waf install
 
     # ---- Build leqm-nrt ----
     - name: Build leqm-nrt (macOS)
@@ -212,82 +162,212 @@ jobs:
         cd leqm-nrt
         git checkout d75d0af984d9c14bfefca8f1bdbc215c3bf3a388
         cp ../dcpomatic/waf .
+        # library target compiles sf_* calls but never linked sndfile; add uselib
+        python3 -c "p='src/wscript';s=open(p).read();s=s.replace(\"    obj.source = 'leqm_nrt.cc'\",\"    obj.source = 'leqm_nrt.cc'\n    obj.uselib = 'SNDFILE'\",1);open(p,'w').write(s)"
+        # API_VERSION is never defined; pc includedir would become "libdcp[]"
+        sed -i '' "s|'%s/include/libdcp%s' % (bld.env.PREFIX, bld.env.API_VERSION)|'%s/include' % bld.env.PREFIX|" wscript
         PREFIX=$(brew --prefix)
-        export CXXFLAGS="-I$PREFIX/include -Wno-deprecated-declarations"
-        export CPPFLAGS="-I$PREFIX/include"
-        export LDFLAGS="-L$PREFIX/lib -lsndfile"
-        export LINKFLAGS="-lsndfile"
-        export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:$PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
-        ./waf configure --prefix=/usr/local
-        ./waf build
-        sudo ./waf install
+        export CXXFLAGS="-I$PREFIX/include"
+        export LDFLAGS="-L$PREFIX/lib -L$PREFIX/opt/icu4c@79/lib -L$PREFIX/opt/openssl@4/lib"
+        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
+        python3 waf configure --prefix=$PREFIX || (cat build/config.log && exit 1)
+        python3 waf build
+        python3 waf install
 
-    # ---- Setup ONNX Runtime ----
+    # ---- Setup ONNX Runtime (GitHub release assets are gone; use NuGet) ----
     - name: Setup ONNX Runtime (macOS)
       run: |
-        wget -q https://github.com/microsoft/onnxruntime/releases/download/v${{ env.ONNXRUNTIME_VERSION }}/onnxruntime-osx-arm64-${{ env.ONNXRUNTIME_VERSION }}.tgz
-        tar -xzf onnxruntime-osx-arm64-${{ env.ONNXRUNTIME_VERSION }}.tgz
-        sudo cp -r onnxruntime-osx-arm64-${{ env.ONNXRUNTIME_VERSION }}/include/* /usr/local/include/
-        sudo cp -r onnxruntime-osx-arm64-${{ env.ONNXRUNTIME_VERSION }}/lib/* /usr/local/lib/
-        
-        mkdir -p dcpomatic/deps/onnxruntime
-        cp -r onnxruntime-osx-arm64-${{ env.ONNXRUNTIME_VERSION }}/include dcpomatic/deps/onnxruntime/
-        cp -r onnxruntime-osx-arm64-${{ env.ONNXRUNTIME_VERSION }}/lib dcpomatic/deps/onnxruntime/
+        V=${{ env.ONNXRUNTIME_VERSION }}
+        curl -sL -o ort.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$V"
+        unzip -q ort.nupkg -d ort-nuget
+        mkdir -p dcpomatic/deps/onnxruntime/include dcpomatic/deps/onnxruntime/lib
+        cp -r ort-nuget/build/native/include/* dcpomatic/deps/onnxruntime/include/
+        cp ort-nuget/runtimes/osx-arm64/native/libonnxruntime.dylib dcpomatic/deps/onnxruntime/lib/
+        # the dylib's install_name is @rpath/libonnxruntime.<version>.dylib
+        ln -sf libonnxruntime.dylib dcpomatic/deps/onnxruntime/lib/libonnxruntime.$V.dylib
+        PREFIX=$(brew --prefix)
+        cp -r dcpomatic/deps/onnxruntime/include/* $PREFIX/include/
+        cp dcpomatic/deps/onnxruntime/lib/libonnxruntime.dylib $PREFIX/lib/
+        ln -sf libonnxruntime.dylib $PREFIX/lib/libonnxruntime.$V.dylib
 
     # ---- Build DCP-o-matic ----
     - name: Configure and Build DCP-o-matic (macOS)
       run: |
-        # Patch libxml++ headers for C++17 compatibility (replace removed auto_ptr with unique_ptr)
-        echo "Patching libxml++ headers..."
-        find /usr/local/include/libxml++-2.6 -name "*.h" -print0 | xargs -0 sudo sed -i '' 's/std::auto_ptr/std::unique_ptr/g'
-        
         cd dcpomatic
         PREFIX=$(brew --prefix)
-        BOOST_PREFIX=$(brew --prefix boost)
-        ICU_PREFIX=$(brew --prefix icu4c)
-        
-        echo "=== BOOST DIAGNOSTICS ==="
-        echo "BOOST_PREFIX: $BOOST_PREFIX"
-        ls -la $BOOST_PREFIX/lib/libboost_system* 2>/dev/null || echo "No boost_system libs in BOOST_PREFIX"
-        ls -la $PREFIX/lib/libboost_system* 2>/dev/null || echo "No boost_system libs in PREFIX"
-        
-        # Find pangomm pkgconfig (could be pangomm-1.4, pangomm-2.44, pangomm-2.48)
-        echo "=== PANGOMM DIAGNOSTICS ==="
-        PANGOMM_PREFIX=$(brew --prefix pangomm@2.46)
-        echo "PANGOMM_PREFIX: $PANGOMM_PREFIX"
-        ls -la $PANGOMM_PREFIX/lib/pkgconfig/*.pc 2>/dev/null || echo "No pc files in lib/pkgconfig"
-        ls -la $PANGOMM_PREFIX/libexec/lib/pkgconfig/*.pc 2>/dev/null || echo "No pc files in libexec/lib/pkgconfig"
-        
-        # Also check default pkgconfig
-        echo "Looking for pangomm in default pkgconfig..."
-        pkg-config --list-all | grep -i pango || echo "No pangomm in pkg-config"
-        
-        CAIROMM_PREFIX=$(brew --prefix cairomm@1.14)
-        
-        # Build PKG_CONFIG_PATH with all possible locations
-        export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:$PREFIX/lib/pkgconfig:$BOOST_PREFIX/lib/pkgconfig:$ICU_PREFIX/lib/pkgconfig:$PANGOMM_PREFIX/lib/pkgconfig:$PANGOMM_PREFIX/libexec/lib/pkgconfig:$CAIROMM_PREFIX/lib/pkgconfig:$CAIROMM_PREFIX/libexec/lib/pkgconfig:$PKG_CONFIG_PATH"
-        export LDFLAGS="-L/usr/local/lib -L$PREFIX/lib -L$BOOST_PREFIX/lib"
-        export CPPFLAGS="-I/usr/local/include -I$PREFIX/include -I$BOOST_PREFIX/include"
-        # Force Boost IoContext and Resolver Results (for Boost 1.86+)
-        # Add -Wno-mismatched-tags for libxml++ headers
-        export CXXFLAGS="-Wno-deprecated-declarations -Wno-inconsistent-missing-override -Wno-unused-private-field -Wno-unused-variable -Wno-mismatched-tags -DDCPOMATIC_HAVE_BOOST_ASIO_IO_CONTEXT -DDCPOMATIC_HAVE_BOOST_ASIO_IP_BASIC_RESOLVER_RESULTS"
-        
-        echo "PKG_CONFIG_PATH: $PKG_CONFIG_PATH"
-        
-        ./waf configure --prefix=/usr/local --disable-tests --static-boost || (cat build/config.log && exit 1)
+        export CXXFLAGS="-I$PREFIX/include -Wno-deprecated-declarations -Wno-unused-parameter -DDCPOMATIC_HAVE_BOOST_ASIO_IO_CONTEXT -DDCPOMATIC_HAVE_BOOST_ASIO_IP_BASIC_RESOLVER_RESULTS"
+        export LDFLAGS="-L$PREFIX/lib -L$PREFIX/opt/icu4c@79/lib -L$PREFIX/opt/openssl@4/lib"
+        export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/opt/openssl@4/lib/pkgconfig:$PREFIX/opt/icu4c@79/lib/pkgconfig:$PKG_CONFIG_PATH"
+        ./waf configure --prefix=$PREFIX --wx-config=$PREFIX/bin/wx-config-3.2 --static-dcpomatic --disable-tests || (cat build/config.log && exit 1)
         ./waf build -j$(sysctl -n hw.ncpu)
 
-    - name: Package macOS Build
+    - name: Package macOS Build (PKG)
       run: |
-        mkdir -p artifacts/macos
-        cp dcpomatic/build/src/tools/dcpomatic2 artifacts/macos/
-        cp dcpomatic/build/src/tools/dcpomatic2_player artifacts/macos/
-        cp /usr/local/lib/libonnxruntime* artifacts/macos/ || true
-        cd artifacts
-        tar -czvf dcpomatic-neural-hdr-macos-x64.tar.gz macos/
+        set -e
+        PREFIX=$(brew --prefix)
+        APP="artifacts/DCP-o-matic.app"
+        MACOS="$APP/Contents/MacOS"
+        FW="$APP/Contents/Frameworks"
+        RES="$APP/Contents/Resources"
+        mkdir -p "$MACOS" "$FW" "$RES"
+
+        # --- Executables: all GUI + CLI tools into Contents/MacOS ---
+        cp dcpomatic/build/src/tools/dcpomatic2* "$MACOS/" 2>/dev/null || true
+        cp dcpomatic/build/src/tools/server_test "$MACOS/" 2>/dev/null || true
+        # ffprobe is invoked next to the executable at runtime
+        cp "$PREFIX/bin/ffprobe" "$MACOS/" 2>/dev/null || true
+        # neural_hdr model lives next to the exe (program_location().parent_path())
+        cp dcpomatic/neural_hdr.onnx dcpomatic/neural_hdr.onnx.data "$MACOS/"
+
+        # --- Info.plist + icon ---
+        VERSION=$(cd dcpomatic && git describe --tags --always 2>/dev/null || echo dev)
+        sed -e "s/@VERSION@/$VERSION/g" -e "s/@NAME@/DCP-o-matic 2/g" \
+          dcpomatic/platform/osx/dcpomatic2.Info.plist.in > "$APP/Contents/Info.plist"
+        # add LSMinimumSystemVersion + high-res cap
+        /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 15.0" "$APP/Contents/Info.plist" 2>/dev/null || true
+        /usr/libexec/PlistBuddy -c "Add :NSHighResolutionCapable bool true" "$APP/Contents/Info.plist" 2>/dev/null || true
+        cp dcpomatic/graphics/osx/dcpomatic2.icns "$RES/"
+
+        # --- Resources: fonts + libdcp tags/xsd/ratings ---
+        cp dcpomatic/fonts/*.ttf "$RES/" 2>/dev/null || true
+        for d in tags xsd ratings; do
+          [ -d "libdcp/$d" ] && cp -R "libdcp/$d" "$RES/"
+        done
+
+        # --- Recursively collect every non-system dylib into Frameworks ---
+        bundle_deps() {
+          local target="$1"
+          otool -L "$target" | awk '{print $1}' | { grep -E "^$PREFIX|^@rpath|^@loader_path|^/Users/runner" || true; } | sort -u | while read -r dylib; do
+            local base src
+            base=$(basename "$dylib")
+            [ -f "$FW/$base" ] && continue
+            for src in "$dylib" "$PREFIX/lib/$base" "$PREFIX/opt/"*"/lib/$base" "$PREFIX/Cellar/"*/*/lib/"$base" "dcpomatic/deps/onnxruntime/lib/$base"; do
+              if [ -f "$src" ]; then
+                cp "$src" "$FW/$base"
+                bundle_deps "$FW/$base"
+                break
+              fi
+            done
+          done
+        }
+        for exe in "$MACOS"/dcpomatic2 "$MACOS"/dcpomatic2_player "$MACOS"/ffprobe; do
+          [ -f "$exe" ] && bundle_deps "$exe"
+        done
+        # ONNX versioned alias referenced via @rpath
+        V=${ONNXRUNTIME_VERSION}
+        if [ ! -e "$FW/libonnxruntime.$V.dylib" ]; then
+          ln -sf libonnxruntime.dylib "$FW/libonnxruntime.$V.dylib"
+        fi
+
+        # --- Dedup brew wx symlink aliases materialized by cp ---
+        cd "$FW"
+        for f in *.dylib; do
+          case "$f" in
+            *-3.2.0.4.3.dylib)
+              short="${f%-3.2.0.4.3.dylib}-3.2.dylib"
+              if [ -f "$short" ] && cmp -s "$f" "$short"; then rm "$f"; ln -s "$short" "$f"; fi ;;
+          esac
+        done
+        cd "$GITHUB_WORKSPACE"
+
+        # --- Rewrite install names: exes -> @executable_path/../Frameworks,
+        #     dylibs -> @loader_path (same Frameworks dir). Add rpath. ---
+        for f in "$MACOS"/*; do
+          [ -f "$f" ] || continue
+          file "$f" | grep -q "Mach-O" || continue
+          otool -L "$f" | awk 'NR>1{print $1}' | while read -r dep; do
+            case "$dep" in /usr/lib/*|/System/*) continue ;; esac
+            base=$(basename "$dep")
+            if [ -f "$FW/$base" ]; then
+              install_name_tool -change "$dep" "@executable_path/../Frameworks/$base" "$f" 2>/dev/null || true
+            fi
+          done
+          install_name_tool -add_rpath @executable_path/../Frameworks "$f" 2>/dev/null || true
+        done
+        for f in "$FW"/*.dylib; do
+          [ -f "$f" ] || continue
+          otool -L "$f" | awk 'NR>1{print $1}' | while read -r dep; do
+            case "$dep" in /usr/lib/*|/System/*) continue ;; esac
+            base=$(basename "$dep")
+            if [ -f "$FW/$base" ] && [ "$dep" != "@loader_path/$base" ]; then
+              install_name_tool -change "$dep" "@loader_path/$base" "$f" 2>/dev/null || true
+            fi
+          done
+          own=$(otool -D "$f" | tail -1)
+          case "$own" in
+            /usr/lib/*|/System/*) ;;
+            *) install_name_tool -id "@loader_path/$(basename "$own")" "$f" 2>/dev/null || true ;;
+          esac
+        done
+
+        # --- Lower deployment target to macOS 15.0 ---
+        SDK=$(xcrun --show-sdk-version)
+        for f in "$MACOS"/* "$FW"/*.dylib; do
+          [ -f "$f" ] || continue
+          file "$f" | grep -q "Mach-O" || continue
+          vtool -set-build-version macos 15.0 "$SDK" -replace -output "$f" "$f" 2>/dev/null || true
+        done
+
+        # --- Ad-hoc re-sign everything (deep) ---
+        codesign --force --deep --sign - "$APP" 2>/dev/null || true
+
+        # --- Build a PKG installer (solves per-file Gatekeeper prompts) ---
+        # The .app is installed to /Applications by Installer.app (one approval
+        # for the package), and a postinstall script strips the quarantine
+        # xattr from every installed file so no exe/dylib triggers its own
+        # security dialog afterwards.
+        PKGROOT=artifacts/pkgroot
+        mkdir -p "$PKGROOT/Applications"
+        cp -R "$APP" "$PKGROOT/Applications/"
+
+        SCRIPTS=artifacts/scripts
+        mkdir -p "$SCRIPTS"
+        cat > "$SCRIPTS/postinstall" <<'POSTINST'
+        #!/bin/bash
+        # Remove quarantine attributes so Gatekeeper does not prompt per-file.
+        APP="/Applications/DCP-o-matic.app"
+        if [ -d "$APP" ]; then
+          xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+          chmod +x "$APP/Contents/MacOS/"* 2>/dev/null || true
+          codesign --force --deep --sign - "$APP" 2>/dev/null || true
+        fi
+        exit 0
+        POSTINST
+        chmod +x "$SCRIPTS/postinstall"
+
+        pkgbuild --root "$PKGROOT" \
+          --identifier com.dcpomatic.neuralhdr \
+          --version "${VERSION:-1.0}" \
+          --install-location / \
+          --scripts "$SCRIPTS" \
+          artifacts/dcpomatic-neural-hdr-macos-arm64.pkg
+        ls -la artifacts/*.pkg
 
     - name: Upload macOS Artifact
       uses: actions/upload-artifact@v4
       with:
-        name: dcpomatic-neural-hdr-macos-x64
-        path: artifacts/dcpomatic-neural-hdr-macos-x64.tar.gz
+        name: dcpomatic-neural-hdr-macos-arm64
+        path: artifacts/dcpomatic-neural-hdr-macos-arm64.pkg
+
+    # Publish the tarball to GitHub Releases automatically (same scheme as Windows).
+    - name: Publish to Release
+      if: github.event_name != 'pull_request'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        pkg="artifacts/dcpomatic-neural-hdr-macos-arm64.pkg"
+        if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          tag="$GITHUB_REF_NAME"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "$tag" --generate-notes
+          fi
+          gh release upload "$tag" "$pkg" --clobber --repo "$GITHUB_REPOSITORY"
+        else
+          if ! gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create latest --repo "$GITHUB_REPOSITORY" --title "Latest Build (main)" --notes "Rolling build from main. Updated automatically on every push." --prerelease --target "$GITHUB_SHA"
+          else
+            # move the rolling tag to the commit that was just built
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null 2>&1 || true
+          fi
+          gh release upload latest "$pkg" --clobber --repo "$GITHUB_REPOSITORY"
+        fi

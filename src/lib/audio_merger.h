@@ -26,6 +26,7 @@
 #include "audio_buffers.h"
 #include "dcpomatic_time.h"
 #include "util.h"
+#include <cstdint>
 
 
 /** @class AudioMerger.

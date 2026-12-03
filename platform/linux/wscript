@@ -7,6 +7,13 @@ def desktop(bld, suffix):
     return obj.target
 
 def build(bld):
+    if bld.env.DEST_CPU == 'x86_64':
+        bld.install_files('${LIBDIR}', bld.path.ant_glob('cinemaj2k/*.so*'))
+        bld.install_files('${PREFIX}/share/licenses/cinemaj2k', [
+            'cinemaj2k/LICENSE', 'cinemaj2k/NOTICE', 'cinemaj2k/NVIDIA-CUDA-EULA.txt',
+            'cinemaj2k/OpenJPEG-LICENSE.txt',
+        ])
+
     desktops = [
             desktop(bld, ''),
             desktop(bld, '_batch'),

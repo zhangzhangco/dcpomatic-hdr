@@ -40,6 +40,7 @@
 #include <boost/signals2.hpp>
 #include <boost/filesystem.hpp>
 #include <vector>
+#include <cstdint>
 
 
 class Cinema;
@@ -63,6 +64,10 @@ class Config : public State
 {
 public:
 	/** @return number of threads which a master DoM should use for J2K encoding on the local machine */
+	std::string j2k_encoder_backend() const {
+		return _j2k_encoder_backend;
+	}
+
 	int master_encoding_threads() const {
 		return _master_encoding_threads;
 	}
@@ -700,6 +705,10 @@ public:
 	}
 
 	/* SET (mostly) */
+
+	void set_j2k_encoder_backend(std::string const& backend) {
+		maybe_set(_j2k_encoder_backend, backend == "cuda" || backend == "musa" ? backend : "openjpeg");
+	}
 
 	void set_master_encoding_threads(int n) {
 		maybe_set(_master_encoding_threads, n);
@@ -1377,6 +1386,7 @@ private:
 	boost::filesystem::path template_write_path(std::string name) const;
 
 	/** number of threads which a master DoM should use for J2K encoding on the local machine */
+	std::string _j2k_encoder_backend;
 	int _master_encoding_threads;
 	/** number of threads which a server should use for J2K encoding on the local machine */
 	int _server_encoding_threads;

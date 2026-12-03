@@ -1,0 +1,99 @@
+diff --git a/src/cinemaj2k.cu b/src/cinemaj2k.cu
+index f0978f2..ca34d2d 100644
+--- a/src/cinemaj2k.cu
++++ b/src/cinemaj2k.cu
+@@ -9,6 +9,20 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <cmath>
++#include <memory>
++#undef CK
++
++// Return to the host application on runtime failure. Drain queued transfers
++// before returning, while their host buffers are still alive.
++#define CK(call) do { \
++    const GPU_API(Error_t) status = (call); \
++    if (status != GPU_API(Success)) { \
++        fprintf(stderr, "cinemaj2k musa: %s (line %d)\n", GPU_API(GetErrorString)(status), __LINE__); \
++        if (ctx->stream) GPU_API(StreamSynchronize)(ctx->stream); \
++        return {}; \
++    } \
++} while (0)
++
+
+ __global__ void ict_shift(const uint16_t* p0,const uint16_t* p1,const uint16_t* p2,
+                           float* o0,float* o1,float* o2,size_t n,int mct,float shift){
+@@ -170,7 +184,8 @@ static void geom(int w,int h,int levels,Band* bands,int* nb,int* total,int* maxp
+ extern "C" {
+ cinemaj2k_ctx* cinemaj2k_create(uint32_t w,uint32_t h,uint32_t num_resolutions){
+     int levels=num_resolutions?num_resolutions-1:(cinemaj2k::uses_4k_profile(w, h) ? 6 : 5);
+-    auto*ctx=new cinemaj2k_ctx; ctx->w=w;ctx->h=h;ctx->levels=levels;
++    std::unique_ptr<cinemaj2k_ctx, decltype(&cinemaj2k_destroy)> ctx(new cinemaj2k_ctx{}, cinemaj2k_destroy);
++    ctx->w=w;ctx->h=h;ctx->levels=levels;
+     CK(GPU_API(StreamCreateWithFlags)(&ctx->stream, GPU_API(StreamNonBlocking)));
+     Band bands[64]; geom(w,h,levels,bands,&ctx->nb,&ctx->total,&ctx->maxp_g,&ctx->maxband,2);
+     int total=ctx->total,maxp_g=ctx->maxp_g,cbw=32,cbh=32,cap=cbw*cbh*2+64; size_t sz=(size_t)w*h;
+@@ -191,7 +206,7 @@ cinemaj2k_ctx* cinemaj2k_create(uint32_t w,uint32_t h,uint32_t num_resolutions){
+     CK(GPU_API(MallocHost)(&ctx->pr,(size_t)total*maxp_g*4));CK(GPU_API(MallocHost)(&ctx->pd,(size_t)total*maxp_g*8));
+     CK(GPU_API(MallocHost)(&ctx->ob,(size_t)total*cap));
+     ctx->records.resize(total);
+-    return ctx;
++    return ctx.release();
+ }
+ void cinemaj2k_destroy(cinemaj2k_ctx*ctx){
+     GPU_API(Free)(ctx->probe_limits);
+@@ -200,11 +215,11 @@ void cinemaj2k_destroy(cinemaj2k_ctx*ctx){
+     GPU_API(Free)(ctx->d_or);GPU_API(Free)(ctx->d_lens);GPU_API(Free)(ctx->d_pr);GPU_API(Free)(ctx->d_pd);GPU_API(Free)(ctx->d_w1);GPU_API(Free)(ctx->d_w2);GPU_API(Free)(ctx->d_sg);
+     GPU_API(Free)(ctx->d_bands);GPU_API(FreeHost)(ctx->h_bands);
+     GPU_API(FreeHost)(ctx->lens);GPU_API(FreeHost)(ctx->nbps);GPU_API(FreeHost)(ctx->pr);GPU_API(FreeHost)(ctx->pd);GPU_API(FreeHost)(ctx->ob);
+-    GPU_API(StreamDestroy)(ctx->stream);
++    if (ctx->stream) GPU_API(StreamDestroy)(ctx->stream);
+     delete ctx;
+ }
+
+-static void encode_core(cinemaj2k_ctx*ctx,const uint16_t* const planes[3],const int* qcd,int guards,int mct,int prec,bool need_distortion, const char* dump_path){
++static bool encode_core(cinemaj2k_ctx*ctx,const uint16_t* const planes[3],const int* qcd,int guards,int mct,int prec,bool need_distortion, const char* dump_path){
+     double _c0=cnow();
+     int w=ctx->w,h=ctx->h,levels=ctx->levels; size_t sz=(size_t)w*h;
+     for(int c=0;c<3;c++)CK(GPU_API(MemcpyAsync)(ctx->d_p[c],planes[c],sz*2,GPU_API(MemcpyHostToDevice),ctx->stream));
+@@ -287,6 +302,7 @@ static void encode_core(cinemaj2k_ctx*ctx,const uint16_t* const planes[3],const
+     CK(GPU_API(MemsetAsync)(ctx->d_packed_size,0,sizeof(int),ctx->stream));
+     compact_segments<<<compact_groups,compact_threads,0,ctx->stream>>>(ctx->d_out,cap,ctx->d_lens,total,
+         ctx->d_packed,ctx->d_offsets,ctx->d_packed_size);
++    CK(GPU_API(GetLastError)());
+     int packed_size;
+     CK(GPU_API(MemcpyAsync)(ctx->offsets,ctx->d_offsets,total*sizeof(int),GPU_API(MemcpyDeviceToHost),ctx->stream));
+     CK(GPU_API(MemcpyAsync)(ctx->lens,ctx->d_lens,total*sizeof(int),GPU_API(MemcpyDeviceToHost),ctx->stream));
+@@ -330,6 +346,7 @@ static void encode_core(cinemaj2k_ctx*ctx,const uint16_t* const planes[3],const
+     if (dump) fclose(dump);
+     if(timing)fprintf(stderr,"  dwt+qg=%.1f t1=%.1f d2h=%.1f records=%.1f\n",
+         (_g0-_c0)*1e3,(_g1-_g0)*1e3,(_g2-_g1)*1e3,(cnow()-_g2)*1e3);
++    return true;
+ }
+
+ static int encode_frame(cinemaj2k_ctx*ctx,const cinemaj2k_config_t*cfg,
+@@ -361,7 +378,11 @@ static int encode_frame(cinemaj2k_ctx*ctx,const cinemaj2k_config_t*cfg,
+     const char* dump_path = getenv("C2K_DUMP_SEG");
+     const bool need_distortion = (cfg->quality_mode == 0 && cfg->quality_value >= 1) ||
+         cfg->dci_rate_limit || dump_path;
+-    encode_core(ctx,planes,qcd,guards,mct,prec,need_distortion,dump_path);
++    if (!encode_core(ctx,planes,qcd,guards,mct,prec,need_distortion,dump_path)) {
++        *out = nullptr;
++        *out_len = 0;
++        return -2;
++    }
+     double _t1=cnow();
+     cinemaj2k::PackConfig pc;pc.w=w;pc.h=h;pc.levels=levels;pc.mct=mct;pc.guards=guards;pc.rsiz=cfg->rsiz;pc.expn=expn;pc.mant=mant;
+     if(cfg->quality_mode==0)pc.target=(long)cfg->quality_value;
+@@ -409,6 +430,11 @@ int cinemaj2k_encode_ctx_pcrd(cinemaj2k_ctx* ctx, const cinemaj2k_config_t* cfg,
+
+ int cinemaj2k_encode(const cinemaj2k_config_t*cfg,const uint16_t* const planes[3],uint8_t**out,size_t*out_len){
+     auto*ctx=cinemaj2k_create(cfg->width,cfg->height,cfg->num_resolutions);
++    if (!ctx) {
++        *out = nullptr;
++        *out_len = 0;
++        return -2;
++    }
+     int rc=cinemaj2k_encode_ctx(ctx,cfg,planes,out,out_len);
+     cinemaj2k_destroy(ctx); return rc;
+ }

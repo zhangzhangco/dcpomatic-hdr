@@ -26,6 +26,7 @@
 #include <libcxml/cxml.h>
 #include <dcp/array_data.h>
 #include <dcp/openjpeg_image.h>
+#include <cstdint>
 
 
 /** @file  src/dcp_video_frame.h

@@ -21,6 +21,7 @@
 
 #include <boost/thread.hpp>
 #include <map>
+#include <cstdint>
 
 
 struct AVBufferRef;

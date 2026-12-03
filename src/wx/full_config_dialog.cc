@@ -122,6 +122,17 @@ private:
 		table->Add(_server_encoding_threads, wxGBPosition(r, 1));
 		++r;
 
+#ifdef DCPOMATIC_LINUX
+		add_label_to_sizer(table, _panel, _("JPEG 2000 encoder"), true, wxGBPosition(r, 0));
+		_j2k_encoder_backend = new Choice(_panel);
+		_j2k_encoder_backend->add_entry(_("OpenJPEG (CPU)"), std::string("openjpeg"));
+		_j2k_encoder_backend->add_entry(_("cinemaj2k (NVIDIA CUDA)"), std::string("cuda"));
+		_j2k_encoder_backend->add_entry(_("cinemaj2k (Moore Threads MUSA)"), std::string("musa"));
+		_j2k_encoder_backend->bind(&FullGeneralPage::j2k_encoder_backend_changed, this);
+		table->Add(_j2k_encoder_backend, wxGBPosition(r, 1));
+		++r;
+#endif
+
 		add_config_file_controls(table, r);
 
 		add_label_to_sizer(table, _panel, _("Default \"add file\" location"), true, wxGBPosition(r, 0));
@@ -165,6 +176,9 @@ private:
 	{
 		auto config = Config::instance();
 
+#ifdef DCPOMATIC_LINUX
+		_j2k_encoder_backend->set_by_data(config->j2k_encoder_backend());
+#endif
 		checked_set(_master_encoding_threads, config->master_encoding_threads());
 		checked_set(_server_encoding_threads, config->server_encoding_threads());
 		checked_set(_relative_paths, config->relative_paths());
@@ -212,6 +226,14 @@ private:
 	}
 
 	Choice* _default_add_file_location;
+#ifdef DCPOMATIC_LINUX
+	void j2k_encoder_backend_changed()
+	{
+		Config::instance()->set_j2k_encoder_backend(_j2k_encoder_backend->get_data().get_value_or("openjpeg"));
+	}
+
+	Choice* _j2k_encoder_backend;
+#endif
 	wxSpinCtrl* _master_encoding_threads;
 	wxSpinCtrl* _server_encoding_threads;
 	CheckBox* _relative_paths;

@@ -43,6 +43,7 @@
 #include <boost/thread.hpp>
 #include <boost/thread/condition.hpp>
 #include <list>
+#include <cstdint>
 
 
 namespace dcp {

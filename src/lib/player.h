@@ -221,7 +221,9 @@ private:
 	/** Time of the next audio that we will emit, or the time of the last accurate seek */
 	boost::optional<dcpomatic::DCPTime> _next_audio_time;
 
-	boost::atomic<boost::optional<int>> _dcp_decode_reduction;
+	/** -1 encodes "no reduction" (boost::optional<int> is not trivially
+	 * copyable, which boost >= 1.92's atomic requires). */
+	boost::atomic<int> _dcp_decode_reduction;
 
 	EnumIndexedVector<std::pair<std::shared_ptr<PlayerVideo>, dcpomatic::DCPTime>, Eyes> _last_video;
 

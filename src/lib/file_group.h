@@ -32,6 +32,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/optional.hpp>
 #include <vector>
+#include <cstdint>
 
 
 /** @class FileGroup

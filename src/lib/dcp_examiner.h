@@ -30,6 +30,7 @@
 #include "video_examiner.h"
 #include <dcp/dcp_time.h>
 #include <dcp/rating.h>
+#include <cstdint>
 
 
 class DCPContent;
