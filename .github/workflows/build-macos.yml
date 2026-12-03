@@ -230,9 +230,11 @@ jobs:
 
         # --- Resources: fonts + libdcp tags/xsd/ratings ---
         cp dcpomatic/fonts/*.ttf "$RES/" 2>/dev/null || true
-        for d in tags xsd ratings; do
+        for d in tags xsd; do
           [ -d "libdcp/$d" ] && cp -R "libdcp/$d" "$RES/"
         done
+        # ratings is a single file, not a directory
+        [ -f "libdcp/ratings" ] && cp "libdcp/ratings" "$RES/"
 
         # --- Recursively collect every non-system dylib into Frameworks ---
         bundle_deps() {
